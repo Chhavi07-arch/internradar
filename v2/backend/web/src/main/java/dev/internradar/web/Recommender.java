@@ -61,7 +61,17 @@ final class Recommender {
             {"madras", "chennai"},
             {"calcutta", "kolkata"},
             {"poona", "pune"},
+            {"cochin", "kochi"},
+            {"trivandrum", "thiruvananthapuram"},
     };
+    private static final List<String> NCR = List.of(
+            "ncr", "delhi", "new delhi", "gurugram", "noida", "ghaziabad", "faridabad");
+    private static final List<String> INDIA = List.of(
+            "india", "bengaluru", "mumbai", "delhi", "gurugram", "noida", "hyderabad", "pune", "chennai", "kolkata",
+            "ahmedabad", "jaipur", "kochi", "chandigarh", "indore", "coimbatore", "thiruvananthapuram");
+    // A preferred region matches any of its places; keys and places are already alias-normalized.
+    private static final Map<String, List<String>> REGIONS = Map.of(
+            "delhi ncr", NCR, "ncr", NCR, "ncr delhi", NCR, "national capital region", NCR, "india", INDIA);
     private static final Set<String> GENERIC_ROLE_WORDS = Arrays.stream(new String[] {
             "engineer", "engineering", "developer", "development", "dev", "programmer", "intern", "internship",
             "trainee", "apprentice", "junior", "jr", "senior", "sr", "associate", "graduate", "grad", "entry",
@@ -71,7 +81,12 @@ final class Recommender {
     private Recommender() {}
 
     record Listing(UUID id, String title, String company, String location, String url, String description,
-                   Instant postedAt, Instant firstSeenAt, boolean active) {}
+                   Instant postedAt, Instant firstSeenAt, boolean active, Instant closesAt) {
+        Listing(UUID id, String title, String company, String location, String url, String description,
+                Instant postedAt, Instant firstSeenAt, boolean active) {
+            this(id, title, company, location, url, description, postedAt, firstSeenAt, active, null);
+        }
+    }
 
     record Preferences(List<String> roles, List<String> locations, boolean remote) {}
 
@@ -84,13 +99,8 @@ final class Recommender {
      * roles are interleaved for diversity.
      */
     static List<Ranked> personalized(List<Listing> listings, Preferences preferences, Instant now) {
-        var roles = targetRoles(preferences.roles());
         var groups = new LinkedHashMap<Integer, Deque<Assessment>>();
-        listings.stream().map(listing -> assess(listing, preferences, roles, now))
-                .filter(assessment -> assessment.roleScore() > 0)
-                .filter(assessment -> withinPreferredPlaces(assessment.ranked().listing(), preferences))
-                .sorted(Comparator.comparingInt((Assessment a) -> a.ranked().score()).reversed()
-                        .thenComparing(a -> a.ranked().listing(), newestFirst()))
+        assessedMatches(listings, preferences, now)
                 .forEach(a -> groups.computeIfAbsent(a.roleIndex(), ignored -> new ArrayDeque<>()).add(a));
         // Groups are created in order of their best item, so the strongest role leads each round.
         var result = new ArrayList<Ranked>();
@@ -103,6 +113,21 @@ final class Recommender {
             }
         }
         return List.copyOf(result);
+    }
+
+    /** Every listing that passes the personalized filters (role match and preferred places), best first, uncapped. */
+    static List<Ranked> matches(List<Listing> listings, Preferences preferences, Instant now) {
+        return assessedMatches(listings, preferences, now).map(Assessment::ranked).toList();
+    }
+
+    private static java.util.stream.Stream<Assessment> assessedMatches(
+            List<Listing> listings, Preferences preferences, Instant now) {
+        var roles = targetRoles(preferences.roles());
+        return listings.stream().map(listing -> assess(listing, preferences, roles, now))
+                .filter(assessment -> assessment.roleScore() > 0)
+                .filter(assessment -> withinPreferredPlaces(assessment.ranked().listing(), preferences))
+                .sorted(Comparator.comparingInt((Assessment a) -> a.ranked().score()).reversed()
+                        .thenComparing(a -> a.ranked().listing(), newestFirst()));
     }
 
     /** Unpersonalized feed: the most recent listings, internships first. */
@@ -219,16 +244,26 @@ final class Recommender {
 
     private static String matchingLocation(String listingLocation, List<String> wanted) {
         if (listingLocation == null || wanted == null) return null;
-        var haystack = place(listingLocation);
+        var haystack = " " + placeKey(listingLocation) + " ";
         for (String location : wanted) {
             if (location == null || location.isBlank()) continue;
-            var needle = place(location);
-            if (!needle.isEmpty() && haystack.contains(needle)) return location.strip();
+            for (String needle : placesWithin(location)) {
+                // Whole-word containment, so "India" never matches "Indiana".
+                if (!needle.isEmpty() && haystack.contains(" " + needle + " ")) return location.strip();
+            }
         }
         return null;
     }
 
-    private static String place(String value) {
+    /** The normalized places a preferred location covers: a region expands to its cities, anything else to itself. */
+    static List<String> placesWithin(String location) {
+        var key = placeKey(location);
+        return REGIONS.getOrDefault(key, List.of(key));
+    }
+
+    /** Lower-case, punctuation-free, alias-normalized form of a place, e.g. "Bangalore," and "bengaluru" agree. */
+    static String placeKey(String value) {
+        if (value == null) return "";
         var normalized = " " + NON_WORD.matcher(value.toLowerCase(Locale.ROOT)).replaceAll(" ").strip() + " ";
         for (String[] alias : PLACE_ALIASES) {
             normalized = normalized.replace(" " + alias[0] + " ", " " + alias[1] + " ");

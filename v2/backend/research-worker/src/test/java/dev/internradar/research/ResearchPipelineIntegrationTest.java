@@ -86,7 +86,8 @@ class ResearchPipelineIntegrationTest {
         var kafka = new KafkaTemplate<>(producer);
         String group = "research-pipeline-it-" + UUID.randomUUID();
         try {
-            var dispatcher = new ResearchDispatcher(jdbc, tx, kafka);
+            var adapters = List.<SourceAdapter>of(new GreenhouseAdapter(), new LeverAdapter(), new AshbyAdapter());
+            var dispatcher = new ResearchDispatcher(jdbc, tx, kafka, adapters);
             dispatcher.schedule();
             dispatcher.publish();
             UUID recoveredTask = jdbc.sql("SELECT id FROM schedule.tasks WHERE source_id = :source")
@@ -94,7 +95,7 @@ class ResearchPipelineIntegrationTest {
             var fetches = new AtomicInteger();
             var stalled = new CompletableFuture<HttpResponse<byte[]>>();
             var unavailable = new AtomicBoolean();
-            var worker = new ResearchConsumer(jdbc, tx, new GreenhouseClient((request, handler) -> {
+            var greenhouse = new GreenhouseAdapter(new HttpFetcher((request, handler) -> {
                 assertEquals(BOARD, request.uri());
                 if (fetches.incrementAndGet() == 1) {
                     assertEquals("running", task(jdbc, recoveredTask).state());
@@ -115,6 +116,9 @@ class ResearchPipelineIntegrationTest {
                 }
                 return CompletableFuture.completedFuture(new FixtureResponse(request));
             }, WAIT));
+            var worker = new ResearchConsumer(jdbc, tx, List.of(greenhouse),
+                    new FundingFeedProcessor(jdbc, unexpectedFetcher()),
+                    new FundingBoardVerifier(jdbc, new FundingBoardVerifier.BoardFinder(unexpectedFetcher()), WAIT));
 
             ResearchFetchRequested original;
             ConsumerRecord<String, String> interruptedRecord;
@@ -322,6 +326,10 @@ class ResearchPipelineIntegrationTest {
                     'sightings', (SELECT jsonb_agg(to_jsonb(v) ORDER BY v.source_id, v.external_id) FROM catalogue.sightings v))::text
                 FROM catalogue.sources s WHERE s.id = :source
                 """).param("source", source).query(String.class).single();
+    }
+
+    private static HttpFetcher unexpectedFetcher() {
+        return new HttpFetcher((request, handler) -> { throw new AssertionError("unexpected I/O " + request.uri()); }, WAIT);
     }
 
     private static HttpHeaders emptyHeaders() {

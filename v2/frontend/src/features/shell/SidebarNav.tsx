@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react';
-import { BookmarkIcon, CompassIcon, UserRoundIcon } from 'lucide-react';
+import { BookmarkIcon, CalendarClockIcon, CompassIcon, DatabaseIcon, TrendingUpIcon, UserRoundIcon } from 'lucide-react';
 
 import { BrandMark } from '@/components/BrandMark';
 import type { Session } from '@/lib/api';
@@ -8,11 +8,20 @@ import type { Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { AccountMenu } from './AccountMenu';
 
-type NavItem = { route: Route; label: string; icon: ComponentType<{ className?: string }>; count?: number | null };
+type NavItem = {
+  route: Route;
+  label: string;
+  icon: ComponentType<{ className?: string }>;
+  count?: number | null;
+  /** Screen-reader suffix for the count, e.g. "saved listings". */
+  countLabel?: string;
+  hideZero?: boolean;
+};
 
 export type NavProps = {
   session: Session;
   savedCount: number | null;
+  deadlineCount: number | null;
   showNav: boolean;
   signingOut: boolean;
   onSignOut: () => void;
@@ -33,7 +42,7 @@ function NavLink({ item, active, onNavigate }: { item: NavItem; active: boolean;
     >
       <Icon className={cn('size-4 shrink-0', active ? 'text-white' : 'text-subtle group-hover:text-foreground')} />
       <span className="flex-1">{item.label}</span>
-      {item.count != null && (
+      {item.count != null && !(item.hideZero && item.count === 0) && (
         <span
           className={cn(
             'min-w-6 rounded px-1.5 text-center text-xs tabular-nums',
@@ -41,7 +50,7 @@ function NavLink({ item, active, onNavigate }: { item: NavItem; active: boolean;
           )}
         >
           {item.count}
-          <span className="sr-only"> saved</span>
+          {item.countLabel && <span className="sr-only"> {item.countLabel}</span>}
         </span>
       )}
     </a>
@@ -58,7 +67,7 @@ function Group({ label, children }: { label: string; children: React.ReactNode }
 }
 
 /** Shared by the desktop sidebar and the mobile drawer. */
-export function SidebarNav({ session, savedCount, showNav, signingOut, onSignOut, onNavigate }: NavProps) {
+export function SidebarNav({ session, savedCount, deadlineCount, showNav, signingOut, onSignOut, onNavigate }: NavProps) {
   const route = useRoute();
   return (
     <div className="flex h-full flex-col">
@@ -72,7 +81,33 @@ export function SidebarNav({ session, savedCount, showNav, signingOut, onSignOut
           <>
             <Group label="Discover">
               <li><NavLink item={{ route: 'discover', label: 'Discover', icon: CompassIcon }} active={route === 'discover'} onNavigate={onNavigate} /></li>
-              <li><NavLink item={{ route: 'saved', label: 'Saved', icon: BookmarkIcon, count: savedCount }} active={route === 'saved'} onNavigate={onNavigate} /></li>
+            </Group>
+            <Group label="My internships">
+              <li>
+                <NavLink
+                  item={{ route: 'saved', label: 'Saved', icon: BookmarkIcon, count: savedCount, countLabel: savedCount === 1 ? 'saved listing' : 'saved listings' }}
+                  active={route === 'saved'}
+                  onNavigate={onNavigate}
+                />
+              </li>
+              <li>
+                <NavLink
+                  item={{
+                    route: 'deadlines',
+                    label: 'Deadlines',
+                    icon: CalendarClockIcon,
+                    count: deadlineCount,
+                    countLabel: deadlineCount === 1 ? 'upcoming deadline' : 'upcoming deadlines',
+                    hideZero: true,
+                  }}
+                  active={route === 'deadlines'}
+                  onNavigate={onNavigate}
+                />
+              </li>
+            </Group>
+            <Group label="Intelligence">
+              <li><NavLink item={{ route: 'funding', label: 'Funding Radar', icon: TrendingUpIcon }} active={route === 'funding'} onNavigate={onNavigate} /></li>
+              <li><NavLink item={{ route: 'sources', label: 'Sources', icon: DatabaseIcon }} active={route === 'sources'} onNavigate={onNavigate} /></li>
             </Group>
             <Group label="Account">
               <li><NavLink item={{ route: 'profile', label: 'Profile', icon: UserRoundIcon }} active={route === 'profile'} onNavigate={onNavigate} /></li>

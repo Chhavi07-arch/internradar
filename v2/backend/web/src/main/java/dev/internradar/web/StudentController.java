@@ -1,7 +1,11 @@
 package dev.internradar.web;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
@@ -50,8 +54,8 @@ class StudentController {
 
     @PutMapping("/profile")
     Profile updateProfile(@AuthenticationPrincipal OidcUser user, @RequestBody Preferences preferences) {
-        var roles = clean(preferences.roles());
-        var locations = clean(preferences.locations());
+        var roles = cleanRoles(preferences.roles());
+        var locations = cleanLocations(preferences.locations());
         var year = preferences.graduationYear();
         if (roles.isEmpty() || (year != null && (year < 2000 || year > 2100))) {
             throw badPreferences();
@@ -82,14 +86,33 @@ class StudentController {
         return accounts.account(user);
     }
 
-    private static List<String> clean(List<String> values) {
+    /** Roles de-duplicated case-insensitively. */
+    static List<String> cleanRoles(List<String> values) {
+        return clean(values, value -> value.toLowerCase(Locale.ROOT));
+    }
+
+    /** Locations de-duplicated through place aliases; "remote" is rejected because remote work is its own flag. */
+    static List<String> cleanLocations(List<String> values) {
+        var locations = clean(values, Recommender::placeKey);
+        if (locations.stream().anyMatch(location -> location.equalsIgnoreCase("remote"))) throw badPreferences();
+        return locations;
+    }
+
+    /** Validates, strips and de-duplicates by {@code key}, keeping the first spelling (e.g. Bangalore over Bengaluru). */
+    private static List<String> clean(List<String> values, Function<String, String> key) {
         if (values == null || values.size() > 10) throw badPreferences();
         for (String value : values) {
             if (value == null || value.isBlank() || value.length() > 80 || value.indexOf('\0') >= 0) {
                 throw badPreferences();
             }
         }
-        return values.stream().map(String::strip).distinct().toList();
+        var seen = new HashSet<String>();
+        var result = new ArrayList<String>();
+        for (String value : values) {
+            var stripped = value.strip();
+            if (seen.add(key.apply(stripped))) result.add(stripped);
+        }
+        return List.copyOf(result);
     }
 
     private static ResponseStatusException badPreferences() {

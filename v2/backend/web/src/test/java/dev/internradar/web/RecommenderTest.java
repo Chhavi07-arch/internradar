@@ -100,6 +100,53 @@ class RecommenderTest {
     }
 
     @Test
+    void delhiNcrExpandsToItsCitiesWithWholeWordMatching() {
+        var gurgaon = listing("Backend Intern", "Gurgaon, Haryana", 1);
+        var noida = listing("Backend Intern", "Noida", 1);
+        var newDelhi = listing("Backend Intern", "New Delhi, India", 1);
+        var faridabad = listing("Backend Intern", "Faridabad", 1);
+        var ghaziabad = listing("Backend Intern", "Ghaziabad", 1);
+        var mumbai = listing("Backend Intern", "Mumbai", 1);
+        var all = List.of(gurgaon, noida, newDelhi, faridabad, ghaziabad, mumbai);
+        for (String region : List.of("Delhi NCR", "NCR", "delhi-ncr")) {
+            var preferences = new Recommender.Preferences(List.of("Backend"), List.of(region), false);
+            assertThat(Recommender.personalized(all, preferences, NOW)).extracting(Recommender.Ranked::listing)
+                    .containsExactlyInAnyOrder(gurgaon, noida, newDelhi, faridabad, ghaziabad);
+            assertThat(Recommender.score(noida, preferences, NOW).reasons()).contains(region);
+        }
+    }
+
+    @Test
+    void indiaMatchesTheCountryOrAnyMajorIndianCity() {
+        var bangalore = listing("Backend Intern", "Bangalore", 1);
+        var trivandrum = listing("Backend Intern", "Trivandrum", 1);
+        var country = listing("Backend Intern", "India", 1);
+        var indore = listing("Backend Intern", "Indore, MP", 1);
+        var indiana = listing("Backend Intern", "Indianapolis, Indiana", 1);
+        var london = listing("Backend Intern", "London, UK", 1);
+        var usRemote = listing("Backend Intern", "Remote - US", 1);
+        var preferences = new Recommender.Preferences(List.of("Backend"), List.of("India"), false);
+        assertThat(Recommender.personalized(List.of(bangalore, trivandrum, country, indore, indiana, london, usRemote),
+                preferences, NOW)).extracting(Recommender.Ranked::listing)
+                .containsExactlyInAnyOrder(bangalore, trivandrum, country, indore);
+        // Remote rules are unchanged: an India-open remote role still qualifies only when remote is accepted.
+        var withRemote = new Recommender.Preferences(List.of("Backend"), List.of("Pune"), true);
+        assertThat(Recommender.withinPreferredPlaces(listing("Backend Intern", "Remote (APAC)", 1), withRemote)).isTrue();
+        assertThat(Recommender.withinPreferredPlaces(usRemote, withRemote)).isFalse();
+        assertThat(Recommender.placesWithin("Bangalore")).containsExactly("bengaluru");
+    }
+
+    @Test
+    void matchesAreNotCappedToTheFeedLimit() {
+        var listings = new java.util.ArrayList<Recommender.Listing>();
+        for (int i = 0; i < 80; i++) listings.add(listing("Backend Intern " + i, "Pune", 0));
+        listings.add(listing("Sales Intern", "Pune", 0));
+        var preferences = new Recommender.Preferences(List.of("Backend"), List.of("Pune"), false);
+        assertThat(Recommender.matches(listings, preferences, NOW)).hasSize(80);
+        assertThat(Recommender.personalized(listings, preferences, NOW)).hasSize(Recommender.LIMIT);
+    }
+
+    @Test
     void personalizedFeedExcludesListingsMatchingNoRole() {
         var sales = listing("Sales Intern", "Bengaluru", 0);
         var ranked = Recommender.personalized(List.of(sales), prefs(List.of("Backend")), NOW);

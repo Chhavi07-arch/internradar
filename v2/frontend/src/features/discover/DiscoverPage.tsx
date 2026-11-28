@@ -13,10 +13,12 @@ import { href } from '@/lib/router';
 import { useWorkspace } from '../workspace-data';
 import { CareerFocus } from '../insights/CareerFocus';
 import { EligibilityPanel } from '../insights/EligibilityPanel';
+import { FundingRail } from '../insights/FundingRail';
 import { ProfileSummary } from '../insights/ProfileSummary';
 import { RadarComposition } from '../insights/RadarComposition';
 import { RailSection } from '../insights/RailSection';
 import { RecentlyDiscovered } from '../insights/RecentlyDiscovered';
+import { UpcomingDeadlines } from '../insights/UpcomingDeadlines';
 import { SelectField, SortControl, ToggleChip } from './FilterBar';
 import type { SortOrder } from './FilterBar';
 import { MetricStrip } from './MetricStrip';
@@ -46,7 +48,7 @@ function Banner({ tone, children }: { tone: 'cobalt' | 'warning'; children: Reac
 }
 
 export function DiscoverPage({ session, profile }: { session: Session; profile: Profile }) {
-  const { recommendations, retryRecommendations, saves, pendingIds, toggleSave } = useWorkspace();
+  const { recommendations, retryRecommendations, saves, pendingIds, toggleSave, deadlines } = useWorkspace();
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const [focusId, setFocusId] = useState<string | null>(null);
   const wide = useMediaQuery('(min-width: 1280px)');
@@ -254,8 +256,14 @@ export function DiscoverPage({ session, profile }: { session: Session; profile: 
         <RailSection title="Career focus" collapsible={!wide}>
           <CareerFocus profile={profile} />
         </RailSection>
+        <RailSection title="Upcoming deadlines" collapsible={!wide}>
+          <UpcomingDeadlines state={deadlines} />
+        </RailSection>
         <RailSection title="Eligibility" collapsible={!wide}>
           {data ? <EligibilityPanel total={items.length} /> : <RailPlaceholder failed={recommendations.status === 'error'} />}
+        </RailSection>
+        <RailSection title="Funding radar" collapsible={!wide}>
+          <FundingRail />
         </RailSection>
         <RailSection title={personalized ? 'Radar · your matches' : 'Radar · listings'} collapsible={!wide}>
           {data ? <RadarComposition items={items} /> : <RailPlaceholder failed={recommendations.status === 'error'} />}

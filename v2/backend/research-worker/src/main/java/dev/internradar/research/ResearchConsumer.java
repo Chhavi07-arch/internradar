@@ -4,11 +4,16 @@ import dev.internradar.contracts.ResearchFetchRequested;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -23,13 +28,26 @@ class ResearchConsumer {
     private static final int MAX_ATTEMPTS = 4;
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
-    private final GreenhouseClient greenhouse;
+    private final Map<String, SourceAdapter> adapters;
+    private final String boardKinds;
+    private final FundingFeedProcessor feeds;
+    private final FundingBoardVerifier verifier;
     private final JsonMapper json = JsonMapper.builder().build();
 
-    ResearchConsumer(JdbcClient jdbc, TransactionTemplate tx, GreenhouseClient greenhouse) {
+    ResearchConsumer(JdbcClient jdbc, TransactionTemplate tx, List<SourceAdapter> adapters,
+                     FundingFeedProcessor feeds, FundingBoardVerifier verifier) {
         this.jdbc = jdbc;
         this.tx = tx;
-        this.greenhouse = greenhouse;
+        this.adapters = adapters.stream().collect(Collectors.toUnmodifiableMap(SourceAdapter::kind, Function.identity()));
+        this.boardKinds = SourceKinds.boardKinds(adapters);
+        this.feeds = feeds;
+        this.verifier = verifier;
+    }
+
+    /** Writes for a claimed task, applied after the claim is re-locked. {@code newer} is false for a stale window. */
+    @FunctionalInterface
+    private interface Result {
+        void apply(boolean newer);
     }
 
     @KafkaListener(topics = ResearchFetchRequested.TOPIC)
@@ -56,8 +74,8 @@ class ResearchConsumer {
         Claim claim = tx.execute(status -> claim(request, sourceId, token));
         if (claim != null) {
             try {
-                var postings = greenhouse.fetch(claim.board());
-                tx.executeWithoutResult(status -> complete(request, claim, token, postings));
+                Result result = run(claim);
+                tx.executeWithoutResult(status -> complete(request, claim, token, result));
             } catch (IOException failure) {
                 if (failure instanceof InterruptedIOException && Thread.currentThread().isInterrupted()) {
                     throw failure;
@@ -68,20 +86,51 @@ class ResearchConsumer {
         ack.acknowledge();
     }
 
+    /** Network work for a claimed task, outside any transaction. */
+    private Result run(Claim claim) throws IOException {
+        var source = new SourceRef(claim.source(), claim.kind(), claim.board(), claim.endpoint());
+        switch (claim.kind()) {
+            case SourceKinds.FUNDING_FEED -> {
+                var items = feeds.fetch(source);
+                Instant fetchedAt = Instant.now();
+                return newer -> feeds.record(claim.source(), items, fetchedAt);
+            }
+            case SourceKinds.FUNDING_BOARDS -> {
+                var plan = verifier.verify();
+                return newer -> verifier.record(plan);
+            }
+            default -> {
+                var adapter = adapters.get(claim.kind());
+                if (adapter == null) {
+                    throw new IllegalStateException("No adapter for claimed kind " + claim.kind());
+                }
+                var postings = adapter.fetch(source);
+                return newer -> {
+                    if (newer) applySnapshot(claim, postings);
+                };
+            }
+        }
+    }
+
     private Claim claim(ResearchFetchRequested request, UUID sourceId, UUID token) {
         return jdbc.sql("""
                 UPDATE schedule.tasks t
-                SET state = 'running', claim_token = :token, lease_until = now() + interval '2 minutes'
+                SET state = 'running', claim_token = :token,
+                    lease_until = now() + CASE WHEN s.kind = 'funding_boards' THEN interval '3 minutes'
+                                               ELSE interval '2 minutes' END
                 FROM catalogue.sources s
                 WHERE t.id = :task AND t.source_id = s.id AND s.id = :source
-                    AND t.window_start = :window AND t.kind = 'research.fetch' AND s.kind = 'greenhouse'
+                    AND t.window_start = :window AND t.kind = 'research.fetch' AND
+                """ + SourceKinds.ELIGIBLE + """
                     AND s.enabled AND t.enabled AND t.state = 'pending' AND t.attempt = :attempt
                     AND t.next_run_at <= now()
-                RETURNING s.id, s.board_slug, s.company_id, t.window_start
+                RETURNING s.id, s.kind, s.board_slug, s.company_id, s.endpoint_url, t.window_start
                 """).param("token", token).param("task", request.taskId()).param("source", sourceId)
-                .param("window", request.windowStart().atOffset(java.time.ZoneOffset.UTC)).param("attempt", request.attempt())
-                .query((row, n) -> new Claim(row.getObject("id", UUID.class), row.getString("board_slug"),
-                        row.getObject("company_id", UUID.class), row.getObject("window_start", OffsetDateTime.class)))
+                .param("window", request.windowStart().atOffset(ZoneOffset.UTC)).param("attempt", request.attempt())
+                .param("boardKinds", boardKinds)
+                .query((row, n) -> new Claim(row.getObject("id", UUID.class), row.getString("kind"),
+                        row.getString("board_slug"), row.getObject("company_id", UUID.class),
+                        row.getString("endpoint_url"), row.getObject("window_start", OffsetDateTime.class)))
                 .optional().orElse(null);
     }
 
@@ -91,48 +140,54 @@ class ResearchConsumer {
                 """).param("id", id).param("token", token).query(UUID.class).optional().isPresent();
     }
 
-    private void complete(ResearchFetchRequested request, Claim claim, UUID token, List<GreenhouseClient.Posting> postings) {
+    private void complete(ResearchFetchRequested request, Claim claim, UUID token, Result result) {
         if (!lockClaim(request.taskId(), token)) return;
         boolean newer = jdbc.sql("""
                 UPDATE catalogue.sources SET last_successful_window = :window
                 WHERE id = :source AND (last_successful_window IS NULL OR last_successful_window < :window)
                 """).param("source", claim.source()).param("window", claim.window()).update() == 1;
-        if (newer) {
-            // Advance this source's misses, then reset every sighting returned by this snapshot.
-            jdbc.sql("""
-                    UPDATE catalogue.sightings SET consecutive_misses = LEAST(2, consecutive_misses + 1)
-                    WHERE source_id = :source AND consecutive_misses < 2
-                    """).param("source", claim.source()).update();
-            for (var posting : postings) upsert(claim, posting);
-            jdbc.sql("""
-                    UPDATE catalogue.listings l SET active = false
-                    WHERE l.active AND EXISTS (SELECT 1 FROM catalogue.sightings s
-                        WHERE s.source_id = :source AND s.listing_id = l.id AND s.consecutive_misses >= 2)
-                    AND NOT EXISTS (SELECT 1 FROM catalogue.sightings s
-                        WHERE s.listing_id = l.id AND s.consecutive_misses < 2)
-                    """).param("source", claim.source()).update();
-        }
+        result.apply(newer);
         jdbc.sql("""
                 UPDATE schedule.tasks SET state = 'succeeded', claim_token = null, lease_until = null, error_code = null
                 WHERE id = :id
                 """).param("id", request.taskId()).update();
     }
 
-    private void upsert(Claim claim, GreenhouseClient.Posting posting) {
+    private void applySnapshot(Claim claim, List<Posting> postings) {
+        // Advance this source's misses, then reset every sighting returned by this snapshot.
+        jdbc.sql("""
+                UPDATE catalogue.sightings SET consecutive_misses = LEAST(2, consecutive_misses + 1)
+                WHERE source_id = :source AND consecutive_misses < 2
+                """).param("source", claim.source()).update();
+        for (var posting : postings) upsert(claim, posting);
+        jdbc.sql("""
+                UPDATE catalogue.listings l SET active = false
+                WHERE l.active AND EXISTS (SELECT 1 FROM catalogue.sightings s
+                    WHERE s.source_id = :source AND s.listing_id = l.id AND s.consecutive_misses >= 2)
+                AND NOT EXISTS (SELECT 1 FROM catalogue.sightings s
+                    WHERE s.listing_id = l.id AND s.consecutive_misses < 2)
+                """).param("source", claim.source()).update();
+    }
+
+    private void upsert(Claim claim, Posting posting) {
         UUID existing = jdbc.sql("SELECT listing_id FROM catalogue.sightings WHERE source_id = :source AND external_id = :external")
                 .param("source", claim.source()).param("external", posting.externalId()).query(UUID.class).optional().orElse(null);
+        // A deadline is only ever added or moved, never cleared by a snapshot that omits it.
         UUID listing = jdbc.sql(existing == null ? """
-                INSERT INTO catalogue.listings (company_id, canonical_url, title, location, description, posted_at)
-                VALUES (:company, :url, :title, :location, :description, :posted)
-                ON CONFLICT (canonical_url) DO UPDATE SET last_seen_at = now(), active = true
+                INSERT INTO catalogue.listings (company_id, canonical_url, title, location, description, posted_at, closes_at)
+                VALUES (:company, :url, :title, :location, :description, :posted, :closes)
+                ON CONFLICT (canonical_url) DO UPDATE SET last_seen_at = now(), active = true,
+                    closes_at = COALESCE(excluded.closes_at, listings.closes_at)
                 RETURNING id
                 """ : """
                 UPDATE catalogue.listings SET title = :title, location = :location, description = :description,
-                    posted_at = COALESCE(:posted, posted_at), last_seen_at = now(), active = true
+                    posted_at = COALESCE(:posted, posted_at), closes_at = COALESCE(:closes, closes_at),
+                    last_seen_at = now(), active = true
                 WHERE id = :id RETURNING id
                 """).param("company", claim.company()).param("url", posting.canonicalUrl()).param("id", existing)
                 .param("title", posting.title()).param("location", posting.location()).param("description", posting.description())
-                .param("posted", posting.postedAt() == null ? null : posting.postedAt().atOffset(java.time.ZoneOffset.UTC))
+                .param("posted", posting.postedAt() == null ? null : posting.postedAt().atOffset(ZoneOffset.UTC))
+                .param("closes", posting.closesAt() == null ? null : posting.closesAt().atOffset(ZoneOffset.UTC))
                 .query(UUID.class).single();
         jdbc.sql("""
                 INSERT INTO catalogue.sightings (source_id, external_id, listing_id, source_url)
@@ -145,8 +200,8 @@ class ResearchConsumer {
 
     private void fail(ResearchFetchRequested request, Claim claim, UUID token, IOException failure) {
         if (!lockClaim(request.taskId(), token)) return;
-        var http = failure instanceof GreenhouseClient.HttpStatusException status ? status : null;
-        boolean invalidSnapshot = failure instanceof GreenhouseClient.InvalidSnapshotException;
+        var http = failure instanceof HttpStatusException status ? status : null;
+        boolean invalidSnapshot = failure instanceof InvalidSnapshotException;
         boolean retry = request.attempt() < MAX_ATTEMPTS && !invalidSnapshot && (http == null || http.retryable());
         String errorCode = invalidSnapshot ? "source_invalid_snapshot"
                 : http == null ? "source_io" : "source_http_" + http.statusCode();
@@ -159,7 +214,7 @@ class ResearchConsumer {
                     next_run_at = now() + :delay * interval '1 second', error_code = :error, attempt = :attempt WHERE id = :id
                 """).param("id", request.taskId()).param("state", retry ? "pending" : "failed")
                 .param("delay", delay).param("error", errorCode).param("attempt", attempt).update();
-        var payload = new java.util.HashMap<String, Object>(Map.of("version", 1, "taskId", request.taskId().toString(),
+        var payload = new HashMap<String, Object>(Map.of("version", 1, "taskId", request.taskId().toString(),
                 "sourceId", claim.source().toString(), "windowStart", request.windowStart().toString(), "attempt", attempt));
         if (!retry) payload.put("errorCode", errorCode);
         outbox(retry ? ResearchFetchRequested.TOPIC : ResearchFetchRequested.DEAD_LETTER_TOPIC,
@@ -174,5 +229,5 @@ class ResearchConsumer {
                 .param("delay", delay).update();
     }
 
-    private record Claim(UUID source, String board, UUID company, OffsetDateTime window) {}
+    private record Claim(UUID source, String kind, String board, UUID company, String endpoint, OffsetDateTime window) {}
 }

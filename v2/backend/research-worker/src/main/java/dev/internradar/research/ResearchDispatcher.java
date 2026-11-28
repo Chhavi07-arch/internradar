@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
@@ -32,10 +33,14 @@ public class ResearchDispatcher {
     private final TransactionTemplate tx;
     private final KafkaTemplate<Object, Object> kafka;
 
-    public ResearchDispatcher(JdbcClient jdbc, TransactionTemplate tx, KafkaTemplate<Object, Object> kafka) {
+    private final String boardKinds;
+
+    public ResearchDispatcher(JdbcClient jdbc, TransactionTemplate tx, KafkaTemplate<Object, Object> kafka,
+                              List<SourceAdapter> adapters) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.kafka = kafka;
+        this.boardKinds = SourceKinds.boardKinds(adapters);
     }
 
     @Scheduled(fixedDelayString = "${internradar.research.schedule-delay:10s}")
@@ -46,19 +51,23 @@ public class ResearchDispatcher {
 
     private void scheduleLatestWindow() {
         // The unique source/window constraint makes the task-and-outbox pair safe across replicas.
+        // Company boards use 30-minute windows; funding feeds and board verification use 6-hour windows.
         var created = jdbc.sql("""
-                WITH current_window AS (
-                    SELECT date_bin(interval '30 minutes', now(), timestamptz '1970-01-01 00:00:00+00') AS starts_at
-                )
                 INSERT INTO schedule.tasks (task_key, kind, source_id, window_start, next_run_at)
                 SELECT 'research.fetch:' || s.id::text || ':' || extract(epoch FROM w.starts_at)::bigint::text,
                     'research.fetch', s.id, w.starts_at, w.starts_at
-                FROM catalogue.sources s CROSS JOIN current_window w
-                WHERE s.enabled AND s.kind = 'greenhouse' AND s.board_slug IS NOT NULL AND s.company_id IS NOT NULL
+                FROM catalogue.sources s
+                CROSS JOIN LATERAL (
+                    SELECT date_bin(""" + SourceKinds.WINDOW + """
+                        , now(), timestamptz '1970-01-01 00:00:00+00') AS starts_at
+                ) w
+                WHERE s.enabled AND
+                """ + SourceKinds.ELIGIBLE + """
                 ORDER BY s.id
                 ON CONFLICT (source_id, window_start) DO NOTHING
                 RETURNING id, source_id, window_start, attempt, next_run_at
-                """).query((row, n) -> new ScheduledRequest(
+                """).param("boardKinds", boardKinds)
+                .query((row, n) -> new ScheduledRequest(
                         request(row.getObject("id", UUID.class), row.getObject("source_id", UUID.class),
                                 row.getObject("window_start", OffsetDateTime.class), row.getInt("attempt")),
                         row.getObject("next_run_at", OffsetDateTime.class).toInstant(), false)).list();

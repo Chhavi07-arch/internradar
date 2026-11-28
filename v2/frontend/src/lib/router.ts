@@ -1,9 +1,18 @@
 import { useSyncExternalStore } from 'react';
 
 /** Hash routes keep the Spring server serving only "/" while back/forward still work. */
-export type Route = 'discover' | 'saved' | 'profile';
+export type Route = 'discover' | 'saved' | 'deadlines' | 'funding' | 'sources' | 'profile';
 
-const ROUTES: readonly Route[] = ['discover', 'saved', 'profile'];
+const ROUTES: readonly Route[] = ['discover', 'saved', 'deadlines', 'funding', 'sources', 'profile'];
+
+export const ROUTE_TITLES: Record<Route, string> = {
+  discover: 'Discover',
+  saved: 'Saved',
+  deadlines: 'Deadlines',
+  funding: 'Funding Radar',
+  sources: 'Sources',
+  profile: 'Profile',
+};
 
 function parse(hash: string): Route {
   const name = hash.replace(/^#\/?/, '').split(/[/?]/)[0];

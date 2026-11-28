@@ -16,8 +16,10 @@ export RESEARCH_DB_PASSWORD=$(openssl rand -hex 24)
 export RESEARCH_TEST_KAFKA_PORT=${RESEARCH_TEST_KAFKA_PORT:-29092}
 stack=(docker compose -p "$project" -f compose.yaml -f scripts/research-test.compose.yaml)
 trap '"${stack[@]}" down' EXIT
-if ! "${stack[@]}" up -d --wait --wait-timeout 120 postgres kafka migrate; then
-  "${stack[@]}" logs --tail 50 postgres kafka migrate
+# `up --wait` reports the one-shot migration as ready once it starts, so run it to completion.
+if ! "${stack[@]}" up -d --wait --wait-timeout 120 postgres kafka \
+    || ! "${stack[@]}" run --rm --no-deps migrate; then
+  "${stack[@]}" logs --tail 50 postgres kafka
   exit 1
 fi
 pg_address=$("${stack[@]}" port postgres 5432)

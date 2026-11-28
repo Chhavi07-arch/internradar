@@ -111,3 +111,67 @@ export function matchesQuery(item: Pick<Item, 'title' | 'company' | 'location'>,
   const haystack = [item.title, item.company, item.location ?? ''].join(' ').toLowerCase();
   return query.split(/\s+/).every((word) => haystack.includes(word));
 }
+
+const SOURCE_NAMES: Record<string, string> = {
+  greenhouse: 'Greenhouse',
+  lever: 'Lever',
+  ashby: 'Ashby',
+  workable: 'Workable',
+  smartrecruiters: 'SmartRecruiters',
+  recruitee: 'Recruitee',
+  workday: 'Workday',
+  rss: 'RSS feed',
+  hn: 'Hacker News',
+  hackernews: 'Hacker News',
+  yc: 'Y Combinator',
+  wellfound: 'Wellfound',
+  linkedin: 'LinkedIn',
+};
+
+/** Human label for a source or board kind slug ("greenhouse" → "Greenhouse", "funding_rss" → "Funding rss"). */
+export function sourceLabel(kind: string) {
+  const key = kind.trim().toLowerCase();
+  if (SOURCE_NAMES[key]) return SOURCE_NAMES[key];
+  const words = key.replace(/[_-]+/g, ' ').trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : kind;
+}
+
+/** Distinct source labels for a listing; tolerates older payloads without the field. */
+export function sourceLabels(item: Pick<Item, 'sources'>) {
+  return [...new Set((item.sources ?? []).filter(Boolean).map(sourceLabel))];
+}
+
+const IST = 'Asia/Kolkata';
+const deadlineParts = new Intl.DateTimeFormat('en-GB', { timeZone: IST, weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+const yearOnly = new Intl.DateTimeFormat('en-GB', { timeZone: IST, year: 'numeric' });
+
+/** "Thu, 4 Dec" in India time; the year is added when it isn't the current one. */
+export function deadlineDate(iso: string | null | undefined) {
+  const time = timestamp(iso);
+  if (!time) return null;
+  const parts = Object.fromEntries(deadlineParts.formatToParts(new Date(time)).map((part) => [part.type, part.value]));
+  const label = `${parts.weekday}, ${parts.day} ${parts.month}`;
+  return parts.year === yearOnly.format(new Date()) ? label : `${label} ${parts.year}`;
+}
+
+const absoluteFormat = new Intl.DateTimeFormat('en-GB', { timeZone: IST, day: 'numeric', month: 'short', year: 'numeric' });
+
+/** "26 Nov 2026" in India time. */
+export function absoluteDate(iso: string | null | undefined) {
+  const time = timestamp(iso);
+  return time ? absoluteFormat.format(new Date(time)) : null;
+}
+
+/** Badge text for days until (or since) a deadline. */
+export function daysLabel(days: number, expired = false) {
+  if (expired && days >= 0) return 'Closed today';
+  if (days === 0) return 'Today';
+  if (days > 0) return `${plural(days, 'day')} left`;
+  return `Closed ${plural(-days, 'day')} ago`;
+}
+
+const usdCompact = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 1 });
+
+export function compactUsd(amount: number) {
+  return usdCompact.format(amount);
+}

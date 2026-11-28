@@ -1,9 +1,9 @@
-import { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { toast } from 'sonner';
 
-import { mutate, requestFailure, useResource } from '@/lib/api';
-import type { Item, LoadState, Recommendations, Saves } from '@/lib/api';
+import { getJson, mutate, requestFailure, useResource } from '@/lib/api';
+import type { Deadlines, Item, LoadState, Profile, Recommendations, Saves } from '@/lib/api';
 
 function withSaved(state: LoadState<Recommendations>, id: string, saved: boolean): LoadState<Recommendations> {
   if (state.status !== 'ready') return state;
@@ -19,6 +19,47 @@ function withSaveList(state: LoadState<Saves>, item: Item, saved: boolean, index
   return { ...state, data: { items: next } };
 }
 
+function withDeadlineSaved(state: LoadState<Deadlines>, id: string, saved: boolean): LoadState<Deadlines> {
+  if (state.status !== 'ready') return state;
+  return { ...state, data: { ...state.data, items: state.data.items.map((item) => (item.id === id ? { ...item, saved } : item)) } };
+}
+
+/**
+ * Deadlines cover matches and saves, so they change when either does. Refreshes keep the
+ * current list on screen (no skeleton flash) and are debounced so quick save toggles fetch once.
+ */
+function useDeadlines(profile: Profile) {
+  const [state, setState] = useState<LoadState<Deadlines>>({ status: 'loading' });
+  const [version, setVersion] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const delay = version === 0 ? 0 : 300;
+    const timer = window.setTimeout(() => {
+      getJson<Deadlines>('/api/deadlines', controller.signal).then(
+        (data) => {
+          if (!controller.signal.aborted) setState({ status: 'ready', data });
+        },
+        (error: unknown) => {
+          // A failed background refresh keeps the last good list rather than replacing it.
+          if (!controller.signal.aborted) setState((current) => (current.status === 'ready' ? current : { status: 'error', error }));
+        },
+      );
+    }, delay);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [version, profile]);
+
+  const refresh = useCallback(() => setVersion((value) => value + 1), []);
+  const retry = useCallback(() => {
+    setState({ status: 'loading' });
+    setVersion((value) => value + 1);
+  }, []);
+  return { state, setState, refresh, retry };
+}
+
 type ToggleOptions = { announceRemoval?: boolean };
 
 type Workspace = {
@@ -29,14 +70,24 @@ type Workspace = {
   pendingIds: ReadonlySet<string>;
   toggleSave: (item: Item, options?: ToggleOptions) => Promise<void>;
   savedCount: number | null;
+  deadlines: LoadState<Deadlines>;
+  retryDeadlines: () => void;
+  /** Upcoming (not expired) deadlines in matches and saves; null until loaded. */
+  deadlineCount: number | null;
 };
 
 const WorkspaceContext = createContext<Workspace | null>(null);
 
-/** One fetch of recommendations and saves shared by Discover, Saved, metrics and the sidebar count. */
-export function WorkspaceProvider({ children }: { children: ReactNode }) {
+/**
+ * One fetch of recommendations, saves and deadlines shared by Discover, Saved, Deadlines,
+ * metrics and the sidebar counts. Deadlines refetch when the profile or the saves change.
+ */
+export function WorkspaceProvider({ profile, children }: { profile: Profile; children: ReactNode }) {
   const recommendations = useResource<Recommendations>('/api/recommendations');
   const saves = useResource<Saves>('/api/saves');
+  const deadlines = useDeadlines(profile);
+  const setDeadlines = deadlines.setState;
+  const refreshDeadlines = deadlines.refresh;
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(() => new Set());
   const setRecommendations = recommendations.setState;
   const setSaves = saves.setState;
@@ -56,8 +107,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     (item: Item, saved: boolean, index?: number) => {
       setRecommendations((state) => withSaved(state, item.id, saved));
       setSaves((state) => withSaveList(state, item, saved, index));
+      setDeadlines((state) => withDeadlineSaved(state, item.id, saved));
     },
-    [setRecommendations, setSaves],
+    [setRecommendations, setSaves, setDeadlines],
   );
 
   const toggleSave = useCallback(
@@ -69,6 +121,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       applySaved(item, saving);
       try {
         await mutate(`/api/saves/${encodeURIComponent(item.id)}`, saving ? 'PUT' : 'DELETE');
+        refreshDeadlines();
         if (!saving && options.announceRemoval) {
           toast.success('Removed from saved', {
             description: item.title,
@@ -84,7 +137,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         setPending(item.id, false);
       }
     },
-    [pendingIds, saves.state, setPending, applySaved],
+    [pendingIds, saves.state, setPending, applySaved, refreshDeadlines],
   );
 
   const value = useMemo<Workspace>(
@@ -96,8 +149,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       pendingIds,
       toggleSave,
       savedCount: saves.state.status === 'ready' ? saves.state.data.items.length : null,
+      deadlines: deadlines.state,
+      retryDeadlines: deadlines.retry,
+      deadlineCount: deadlines.state.status === 'ready' ? deadlines.state.data.upcomingCount : null,
     }),
-    [recommendations.state, recommendations.retry, saves.state, saves.retry, pendingIds, toggleSave],
+    [recommendations.state, recommendations.retry, saves.state, saves.retry, pendingIds, toggleSave, deadlines.state, deadlines.retry],
   );
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;

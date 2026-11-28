@@ -52,6 +52,23 @@ class StudentProfileIntegrationTest {
         mvc.perform(get("/api/profile").session(second.session())).andExpect(jsonPath("$.roles").isEmpty());
     }
 
+    @Test
+    void profileRejectsRemoteAsALocationAndDeduplicatesAliases() throws Exception {
+        var student = browser("alias-student-" + java.util.UUID.randomUUID());
+        mvc.perform(put("/api/profile").session(student.session()).header(student.header(), student.token())
+                .contentType("application/json").content("""
+                        {"roles":["Backend"],"locations":["Pune","Remote"],"remote":true}
+                        """)).andExpect(status().isBadRequest());
+        mvc.perform(put("/api/profile").session(student.session()).header(student.header(), student.token())
+                .contentType("application/json").content("""
+                        {"roles":["Backend","backend ","Data"],"locations":["Bangalore","Bengaluru","Delhi NCR"],"remote":true}
+                        """)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.roles.length()").value(2))
+                .andExpect(jsonPath("$.locations.length()").value(2))
+                .andExpect(jsonPath("$.locations[0]").value("Bangalore"))
+                .andExpect(jsonPath("$.locations[1]").value("Delhi NCR"));
+    }
+
     private Browser browser(String subject) throws Exception {
         var result = mvc.perform(get("/api/csrf").with(oidcLogin().idToken(token -> token.subject(subject)
                 .issuer("https://accounts.google.com").claim("email", "shared@example.test")

@@ -1,0 +1,11 @@
+package dev.internradar.research;
+
+import java.time.Instant;
+
+/**
+ * One open role from a company board. The URL is supplied by the board, never fetched. Description
+ * is nullable, untrusted text or HTML. {@code closesAt} is the application deadline when published.
+ */
+public record Posting(String externalId, String title, String location, String canonicalUrl,
+                      String description, Instant postedAt, Instant closesAt,
+                      boolean internshipHint, boolean remote) {}

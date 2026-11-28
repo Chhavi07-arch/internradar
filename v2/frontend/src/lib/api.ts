@@ -30,10 +30,80 @@ export type Item = {
   eligibility: 'not_specified';
   saved: boolean;
   active: boolean;
+  /** Application deadline when the source publishes one; most ATS boards don't. */
+  closesAt: string | null;
+  /** Source kinds the listing was found on, e.g. ["greenhouse", "ashby"]. */
+  sources: string[];
 };
 
 export type Recommendations = { personalized: boolean; catalogueSize: number; items: Item[] };
 export type Saves = { items: Item[] };
+
+export type DeadlineGroup = 'today' | 'within_3' | 'within_7' | 'within_14' | 'later' | 'expired';
+export type DeadlineItem = Item & { group: DeadlineGroup; daysRemaining: number };
+export type Deadlines = { upcomingCount: number; unknownCount: number; expiredCount: number; items: DeadlineItem[] };
+
+export type HiringStatus = 'funded' | 'board_verified' | 'open_roles' | 'internships';
+export type FundingEvent = {
+  id: string;
+  company: string;
+  round: string | null;
+  amountText: string | null;
+  amountUsd: number | null;
+  leadInvestors: string | null;
+  sectors: string[];
+  publishedAt: string;
+  headline: string;
+  articleUrl: string;
+  mentions: { feed: string; url: string; headline: string; publishedAt: string | null }[];
+  hiring: {
+    status: HiringStatus;
+    boardKind: string | null;
+    careersUrl: string | null;
+    openRoles: number;
+    internships: number;
+    checkedAt: string | null;
+    roles: { id: string; title: string; location: string | null; url: string; internship: boolean }[];
+  };
+};
+export type Funding = { events: FundingEvent[] };
+
+export type SourceHealth = 'healthy' | 'degraded' | 'failing' | 'pending' | 'disabled';
+export type SourceStatus = {
+  id: string;
+  name: string;
+  kind: string;
+  category: 'company_board' | 'funding_feed' | 'funding_verifier';
+  origin: 'watchlist' | 'funding_radar' | 'system';
+  enabled: boolean;
+  company: string | null;
+  websiteUrl: string | null;
+  boardUrl: string | null;
+  health: SourceHealth;
+  lastSuccessAt: string | null;
+  lastState: string | null;
+  lastError: string | null;
+  lastAttemptAt: string | null;
+  activeListings: number;
+  internshipListings: number;
+  fundingMentions: number;
+};
+export type PlatformCategory = 'job_platform' | 'startup_platform' | 'ats_provider' | 'company_careers' | 'funding_intelligence';
+export type Platform = {
+  slug: string;
+  name: string;
+  category: PlatformCategory;
+  websiteUrl: string;
+  integration: string;
+  status: 'active' | 'planned' | 'unsupported';
+  note: string;
+  sourceKind: string | null;
+  connectedSources: number;
+};
+export type Sources = { sources: SourceStatus[]; platforms: Platform[] };
+
+export type Suggestion = { value: string; origin: 'curated' | 'catalogue'; count: number | null };
+export type Suggestions = { suggestions: Suggestion[] };
 
 export type LoadState<T> = { status: 'loading' } | { status: 'error'; error: unknown } | { status: 'ready'; data: T };
 

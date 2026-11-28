@@ -31,7 +31,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-class GreenhouseClientTest {
+class GreenhouseAdapterTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(1);
     private static final String JOB = """
             {"id":8394096,"title":"Engineer","absolute_url":"https://company.example/jobs/8394096",
@@ -46,10 +46,10 @@ class GreenhouseClientTest {
                  "location":null,"updated_at":"2026-11-25T08:00:00Z"}]}
                 """);
         assertEquals(List.of(
-                new GreenhouseClient.Posting("8394096", "Engineer", "Remote", "https://company.example/jobs/8394096",
-                        "&lt;p&gt;Description&lt;/p&gt;", Instant.parse("2025-03-07T15:30:00Z")),
-                new GreenhouseClient.Posting("40", "Designer", null, "https://boards.greenhouse.io/a/jobs/40",
-                        null, Instant.parse("2026-11-25T08:00:00Z"))), postings);
+                new Posting("8394096", "Engineer", "Remote", "https://company.example/jobs/8394096",
+                        "&lt;p&gt;Description&lt;/p&gt;", Instant.parse("2025-03-07T15:30:00Z"), null, false, true),
+                new Posting("40", "Designer", null, "https://boards.greenhouse.io/a/jobs/40",
+                        null, Instant.parse("2026-11-25T08:00:00Z"), null, false, false)), postings);
         assertThrows(UnsupportedOperationException.class, postings::clear);
     }
 
@@ -64,11 +64,30 @@ class GreenhouseClientTest {
         assertNull(posting.postedAt());
     }
 
+    @Test
+    void parsesOptionalApplicationDeadlineAndInternshipHint() throws IOException {
+        var postings = parse("""
+                {"jobs":[
+                  {"id":1,"title":"Software Engineering Intern","absolute_url":"https://example.com/1",
+                   "location":{"name":"Bengaluru"},"application_deadline":"2026-12-15T18:30:00+05:30"},
+                  {"id":2,"title":"Role","absolute_url":"https://example.com/2","application_deadline":"2026-12-31"},
+                  {"id":3,"title":"Role","absolute_url":"https://example.com/3","application_deadline":null}]}
+                """);
+        assertEquals(Instant.parse("2026-12-15T13:00:00Z"), postings.get(0).closesAt());
+        assertTrue(postings.get(0).internshipHint());
+        assertFalse(postings.get(0).remote());
+        assertEquals(Instant.parse("2026-12-31T23:59:59Z"), postings.get(1).closesAt());
+        assertNull(postings.get(2).closesAt());
+        assertThrows(InvalidSnapshotException.class, () -> parse("""
+                {"jobs":[{"id":1,"title":"Role","absolute_url":"https://example.com/1","application_deadline":"soon"}]}
+                """));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"", "{}", "null", "{\"jobs\":null}", "{\"jobs\":{}}", "{\"jobs\":[",
             "{\"jobs\":[]} {}", "{\"jobs\":[],\"jobs\":[]}", "{\"jobs\":[],\"meta\":{\"total\":1}}"})
     void refusesMalformedEnvelope(String payload) {
-        assertThrows(GreenhouseClient.InvalidSnapshotException.class, () -> parse(payload));
+        assertThrows(InvalidSnapshotException.class, () -> parse(payload));
     }
 
     @Test
@@ -79,7 +98,7 @@ class GreenhouseClientTest {
                 JOB.replace("8394096", "42").replace("2026-11-25T08:00:00Z", "not-a-date"),
                 JOB.replace("8394096", "42").replace("{\"name\":\"Remote\"}", "123"))) {
             var payload = "{\"jobs\":[" + JOB + "," + invalid + "]}";
-            assertThrows(GreenhouseClient.InvalidSnapshotException.class, () -> parse(payload));
+            assertThrows(InvalidSnapshotException.class, () -> parse(payload));
         }
     }
 
@@ -88,19 +107,19 @@ class GreenhouseClientTest {
     @ValueSource(strings = {"../stripe", "//other.example", "stripe%2Fjobs", "stripe?content=false",
             "stripe#jobs", "stripe/jobs", "stripe\\jobs", " stripe", "stripe\n"})
     void invalidSlugsNeverReachTransport(String slug) {
-        var client = new GreenhouseClient((request, handler) -> { throw new AssertionError("unexpected I/O"); }, TIMEOUT);
+        var client = client((request, handler) -> { throw new AssertionError("unexpected I/O"); }, TIMEOUT);
         assertThrows(IllegalArgumentException.class, () -> client.fetch(slug));
     }
 
     @Test
     void constructsFixedHttpsEndpointAndSurfacesRedirectWithoutFollowingIt() {
-        var client = new GreenhouseClient((request, handler) -> {
+        var client = client((request, handler) -> {
             assertEquals(URI.create("https://boards-api.greenhouse.io/v1/boards/stripe_2/jobs?content=true"), request.uri());
             assertEquals("GET", request.method());
             assertEquals(Optional.of(TIMEOUT), request.timeout());
             return failedResponse(handler, responseInfo(302, Map.of("Location", List.of("https://other.example"))));
         }, TIMEOUT);
-        var failure = assertThrows(GreenhouseClient.HttpStatusException.class, () -> client.fetch("stripe_2"));
+        var failure = assertThrows(HttpStatusException.class, () -> client.fetch("stripe_2"));
         assertEquals(302, failure.statusCode());
         assertFalse(failure.retryable());
         assertEquals(Optional.empty(), failure.retryAfter());
@@ -108,9 +127,9 @@ class GreenhouseClientTest {
 
     @Test
     void propagatesRetryAfterForThrottling() {
-        var client = new GreenhouseClient((request, handler) ->
+        var client = client((request, handler) ->
                 failedResponse(handler, responseInfo(429, Map.of("Retry-After", List.of("37")))), TIMEOUT);
-        var failure = assertThrows(GreenhouseClient.HttpStatusException.class, () -> client.fetch("stripe"));
+        var failure = assertThrows(HttpStatusException.class, () -> client.fetch("stripe"));
         assertEquals(429, failure.statusCode());
         assertTrue(failure.retryable());
         assertEquals(Optional.of(Duration.ofSeconds(37)), failure.retryAfter());
@@ -120,45 +139,49 @@ class GreenhouseClientTest {
     void parsesHttpDateAndIgnoresMalformedRetryHints() {
         var now = Instant.parse("2015-10-21T07:27:00Z");
         var date = "Wed, 21 Oct 2015 07:28:00 GMT";
-        assertEquals(Optional.of(Duration.ofMinutes(1)), GreenhouseClient.parseRetryAfter(date, now));
-        assertEquals(Optional.of(Duration.ZERO), GreenhouseClient.parseRetryAfter(date, now.plusSeconds(120)));
+        assertEquals(Optional.of(Duration.ofMinutes(1)), HttpFetcher.parseRetryAfter(date, now));
+        assertEquals(Optional.of(Duration.ZERO), HttpFetcher.parseRetryAfter(date, now.plusSeconds(120)));
         for (String invalid : List.of("", "-3", "999999999999999999999")) {
-            assertEquals(Optional.empty(), GreenhouseClient.parseRetryAfter(invalid, now));
+            assertEquals(Optional.empty(), HttpFetcher.parseRetryAfter(invalid, now));
         }
     }
 
     @Test
     void cancelsAResponseThatNeverCompletes() {
         var incomplete = new CompletableFuture<HttpResponse<byte[]>>();
-        var client = new GreenhouseClient((request, handler) -> incomplete, Duration.ofMillis(20));
+        var client = client((request, handler) -> incomplete, Duration.ofMillis(20));
         assertThrows(HttpTimeoutException.class, () -> client.fetch("stripe"));
         assertTrue(incomplete.isCancelled());
     }
 
     @Test
     void rejectsAdvertisedOversizedResponseBeforeReadingBody() {
-        var response = responseInfo(200, Map.of("Content-Length", List.of("" + (GreenhouseClient.MAX_RESPONSE_BYTES + 1))));
-        var failure = assertThrows(UncheckedIOException.class, () -> GreenhouseClient.responseBody(response));
-        assertTrue(failure.getCause() instanceof GreenhouseClient.InvalidSnapshotException);
+        var response = responseInfo(200, Map.of("Content-Length", List.of("" + (HttpFetcher.MAX_RESPONSE_BYTES + 1))));
+        var failure = assertThrows(UncheckedIOException.class, () -> HttpFetcher.responseBody(response));
+        assertTrue(failure.getCause() instanceof InvalidSnapshotException);
     }
 
     @Test
     void stopsReadingChunkedResponseAtSizeLimit() {
-        var body = GreenhouseClient.responseBody(responseInfo(200, Map.of()));
+        var body = HttpFetcher.responseBody(responseInfo(200, Map.of()));
         var cancelled = new AtomicBoolean();
         body.onSubscribe(new Flow.Subscription() {
             @Override public void request(long n) {}
             @Override public void cancel() { cancelled.set(true); }
         });
-        body.onNext(List.of(ByteBuffer.allocate(GreenhouseClient.MAX_RESPONSE_BYTES + 1)));
+        body.onNext(List.of(ByteBuffer.allocate(HttpFetcher.MAX_RESPONSE_BYTES + 1)));
         var failure = assertThrows(ExecutionException.class,
                 () -> body.getBody().toCompletableFuture().get(1, TimeUnit.SECONDS));
         assertTrue(failure.getCause() instanceof IOException);
         assertTrue(cancelled.get());
     }
 
-    private static List<GreenhouseClient.Posting> parse(String payload) throws IOException {
-        return GreenhouseClient.parseSnapshot(payload.getBytes(StandardCharsets.UTF_8));
+    private static GreenhouseAdapter client(HttpFetcher.Transport transport, Duration timeout) {
+        return new GreenhouseAdapter(new HttpFetcher(transport, timeout));
+    }
+
+    private static List<Posting> parse(String payload) throws IOException {
+        return GreenhouseAdapter.parseSnapshot(payload.getBytes(StandardCharsets.UTF_8));
     }
 
     private static HttpResponse.ResponseInfo responseInfo(int status, Map<String, List<String>> headers) {

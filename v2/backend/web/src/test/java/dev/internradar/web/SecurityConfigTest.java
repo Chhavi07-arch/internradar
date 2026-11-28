@@ -41,6 +41,10 @@ class SecurityConfigTest {
         mvc.perform(get("/oauth2/authorization/google")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/recommendations")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/saves")).andExpect(status().isUnauthorized());
+        for (String path : new String[] {"/api/deadlines", "/api/funding", "/api/sources",
+                "/api/suggestions?field=roles&q=data"}) {
+            mvc.perform(get(path)).andExpect(status().isUnauthorized()).andExpect(header().doesNotExist("Location"));
+        }
     }
 
     @Test

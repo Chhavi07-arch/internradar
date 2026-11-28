@@ -61,8 +61,8 @@ export function ProfileEditor({ profile, busy, error, onSave, onSkip, onCancel, 
     event.preventDefault();
     if (disabled) return;
     // Include anything typed but not yet confirmed with Enter.
-    const finalRoles = addEntries(roles, [roleDraft]);
-    const finalLocations = addEntries(locations, [locationDraft]);
+    const finalRoles = addEntries(roles, [roleDraft], 'roles');
+    const finalLocations = addEntries(locations, [locationDraft], 'locations');
     setRoles(finalRoles);
     setRoleDraft('');
     setLocations(finalLocations);
@@ -84,6 +84,7 @@ export function ProfileEditor({ profile, busy, error, onSave, onSkip, onCancel, 
         <Label htmlFor="roles-input">Target roles</Label>
         <TagInput
           id="roles-input"
+          field="roles"
           values={roles}
           onChange={edited(setRoles)}
           draft={roleDraft}
@@ -94,7 +95,7 @@ export function ProfileEditor({ profile, busy, error, onSave, onSkip, onCancel, 
           disabled={disabled}
         />
         <p id="roles-help" className="text-xs text-muted-foreground">
-          Required. Press Enter to add each role; Backspace removes the last one. Up to 10, 80 characters each.
+          Required. Pick a suggestion or press Enter to add each role; Backspace removes the last one. Up to 10, 80 characters each.
         </p>
       </div>
       <div className="grid gap-2">
@@ -103,6 +104,7 @@ export function ProfileEditor({ profile, busy, error, onSave, onSkip, onCancel, 
         </Label>
         <TagInput
           id="locations-input"
+          field="locations"
           values={locations}
           onChange={edited(setLocations)}
           draft={locationDraft}
@@ -111,9 +113,11 @@ export function ProfileEditor({ profile, busy, error, onSave, onSkip, onCancel, 
           describedBy="locations-help"
           invalid={problem?.field === 'locations'}
           disabled={disabled}
+          remoteIncluded={remote}
+          onIncludeRemote={() => edited(setRemote)(true)}
         />
         <p id="locations-help" className="text-xs text-muted-foreground">
-          Press Enter after each city or region. Up to 10. When set, Discover only shows listings in these places (plus remote ones if included below).
+          Pick a suggestion or press Enter after each city or region. Up to 10. When set, Discover only shows listings in these places (plus remote ones if included below).
         </p>
       </div>
       <div className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-end">

@@ -3,7 +3,7 @@ import { BookmarkCheckIcon, BookmarkIcon, ArrowUpRightIcon, InfoIcon, MapPinIcon
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { Item } from '@/lib/api';
-import { displayReasons, isRemote, isSafeUrl, monogram, relativeTime } from '@/lib/format';
+import { displayReasons, isRemote, isSafeUrl, monogram, relativeTime, sourceLabels } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { MatchIndicator } from './MatchIndicator';
 
@@ -71,6 +71,7 @@ export function OpportunityCard({ item, saving, onToggleSave, variant = 'discove
   const reasons = variant === 'discover' ? displayReasons(item, preferredLocations) : [];
   const titleId = `opp-title-${item.id}`;
   const canApply = isSafeUrl(item.url) && !closed;
+  const sources = sourceLabels(item);
 
   return (
     <article
@@ -105,6 +106,12 @@ export function OpportunityCard({ item, saving, onToggleSave, variant = 'discove
                 <>
                   <span aria-hidden className="text-subtle">·</span>
                   <time dateTime={item.postedAt ?? item.firstSeenAt}>{posted ? `Posted ${posted}` : `First seen ${seen}`}</time>
+                </>
+              )}
+              {sources.length > 0 && (
+                <>
+                  <span aria-hidden className="text-subtle">·</span>
+                  <span>via {sources.join(', ')}</span>
                 </>
               )}
             </p>
