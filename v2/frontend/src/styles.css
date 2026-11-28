@@ -2,6 +2,8 @@
 @import "tw-animate-css";
 @import "./shadcn-tailwind.css";
 @import "@fontsource-variable/geist";
+@import "@fontsource/instrument-serif/latin-400.css";
+@import "@fontsource/instrument-serif/latin-400-italic.css";
 
 /* Dark utilities follow the resolved theme class that src/lib/theme.ts puts on <html>. */
 @custom-variant dark (&:where(.dark, .dark *));
@@ -9,6 +11,9 @@
 @theme inline {
   --font-heading: var(--font-sans);
   --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-serif: 'Instrument Serif', ui-serif, Georgia, 'Times New Roman', serif;
+
+  /* shadcn semantic tokens */
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -27,114 +32,172 @@
   --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
-  --color-brand: var(--brand);
-  --color-brand-soft: var(--brand-soft);
-  --color-brand-soft-foreground: var(--brand-soft-foreground);
-  --color-warning-soft: var(--warning-soft);
-  --color-warning-soft-foreground: var(--warning-soft-foreground);
+
+  /* InternRadar tokens */
+  --color-surface: var(--ir-surface);
+  --color-elevated: var(--ir-elevated);
+  --color-subtle: var(--ir-text-muted);
+  --color-hairline: var(--ir-border);
+  --color-cobalt: var(--ir-cobalt);
+  --color-cobalt-hi: var(--ir-cobalt-hi);
+  --color-cobalt-text: var(--ir-cobalt-text);
+  --color-cobalt-soft: var(--ir-cobalt-soft);
+  --color-cobalt-soft-foreground: var(--ir-cobalt-soft-text);
+  --color-success: var(--ir-success);
+  --color-success-soft: var(--ir-success-soft);
+  --color-warning: var(--ir-warning);
+  --color-warning-soft: var(--ir-warning-soft);
+  --color-warning-soft-foreground: var(--ir-warning-text);
+  --color-info: var(--ir-info);
+
+  /* Legacy aliases used by the shared form components. */
+  --color-brand: var(--ir-cobalt-text);
+  --color-brand-soft: var(--ir-cobalt-soft);
+  --color-brand-soft-foreground: var(--ir-cobalt-soft-text);
+
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
+  --radius-xl: calc(var(--radius) * 1.25);
+  --radius-2xl: calc(var(--radius) * 1.5);
+  --radius-3xl: calc(var(--radius) * 1.75);
+  --radius-4xl: calc(var(--radius) * 2);
 }
 
+/*
+ * Dark is the default palette. src/lib/theme.ts adds .light when the student picks Light
+ * (or System on a light OS), so these values apply before any script runs.
+ */
 :root {
-  color-scheme: light;
-  --radius: 0.625rem;
-  --background: oklch(0.985 0.004 250);
-  --foreground: oklch(0.22 0.02 260);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.22 0.02 260);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.22 0.02 260);
-  --primary: oklch(0.47 0.12 258);
-  --primary-foreground: oklch(0.985 0.005 250);
-  --secondary: oklch(0.955 0.008 255);
-  --secondary-foreground: oklch(0.3 0.03 260);
-  --muted: oklch(0.96 0.006 255);
-  --muted-foreground: oklch(0.5 0.02 258);
-  --accent: oklch(0.95 0.015 255);
-  --accent-foreground: oklch(0.25 0.03 260);
-  --destructive: oklch(0.55 0.2 27);
-  --border: oklch(0.91 0.01 255);
-  --input: oklch(0.89 0.012 255);
-  --ring: oklch(0.62 0.1 258);
-  --brand: oklch(0.47 0.12 258);
-  --brand-soft: oklch(0.95 0.03 255);
-  --brand-soft-foreground: oklch(0.38 0.11 258);
-  --warning-soft: oklch(0.96 0.04 85);
-  --warning-soft-foreground: oklch(0.42 0.08 70);
-}
-
-/* Dark tokens: applied by the explicit class, or by the OS setting unless light is forced. */
-:root.dark {
   color-scheme: dark;
-  --background: oklch(0.17 0.015 260);
-  --foreground: oklch(0.95 0.008 255);
-  --card: oklch(0.21 0.018 260);
-  --card-foreground: oklch(0.95 0.008 255);
-  --popover: oklch(0.23 0.018 260);
-  --popover-foreground: oklch(0.95 0.008 255);
-  --primary: oklch(0.76 0.1 255);
-  --primary-foreground: oklch(0.2 0.03 260);
-  --secondary: oklch(0.27 0.02 260);
-  --secondary-foreground: oklch(0.93 0.01 255);
-  --muted: oklch(0.25 0.018 260);
-  --muted-foreground: oklch(0.72 0.02 255);
-  --accent: oklch(0.28 0.025 260);
-  --accent-foreground: oklch(0.95 0.008 255);
-  --destructive: oklch(0.72 0.17 22);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 16%);
-  --ring: oklch(0.6 0.09 255);
-  --brand: oklch(0.76 0.1 255);
-  --brand-soft: oklch(0.3 0.05 258);
-  --brand-soft-foreground: oklch(0.86 0.06 255);
-  --warning-soft: oklch(0.3 0.04 75);
-  --warning-soft-foreground: oklch(0.88 0.07 85);
+  --radius: 0.5rem;
+
+  --ir-bg: #000000;
+  --ir-surface: #08080b;
+  --ir-elevated: #101015;
+  --ir-secondary: #16161d;
+  --ir-card: #111116;
+  --ir-cobalt: #2c3480;
+  --ir-cobalt-hi: #424cba;
+  /* Cobalt tint for text on black: 7.3:1 against #000, 6.4:1 against the card surface. */
+  --ir-cobalt-text: #8b93f0;
+  --ir-cobalt-soft: rgb(66 76 186 / 0.16);
+  --ir-cobalt-soft-text: #c3c8fa;
+  --ir-white: #ffffff;
+  --ir-text: #f5f5f7;
+  --ir-text-secondary: #a5a5b3;
+  --ir-text-muted: #7a7a88; /* brief #747482, nudged for 4.5:1 on the sidebar surface */
+  --ir-border: rgb(255 255 255 / 0.1);
+  --ir-success: #4ac58a;
+  --ir-success-soft: rgb(74 197 138 / 0.12);
+  --ir-warning: #e5b454;
+  --ir-warning-soft: rgb(229 180 84 / 0.1);
+  --ir-warning-text: #f0cf8a;
+  --ir-error: #f0686e;
+  --ir-info: #7aa7f5;
+  --ir-feature-from: #000000;
+  --ir-feature-to: rgb(44 52 128 / 0.55);
+
+  --background: var(--ir-bg);
+  --foreground: var(--ir-text);
+  --card: var(--ir-card);
+  --card-foreground: var(--ir-text);
+  --popover: var(--ir-elevated);
+  --popover-foreground: var(--ir-text);
+  --primary: var(--ir-cobalt);
+  --primary-foreground: var(--ir-white);
+  --secondary: var(--ir-secondary);
+  --secondary-foreground: var(--ir-text);
+  --muted: var(--ir-secondary);
+  --muted-foreground: var(--ir-text-secondary);
+  --accent: var(--ir-secondary);
+  --accent-foreground: var(--ir-text);
+  --destructive: var(--ir-error);
+  --border: var(--ir-border);
+  --input: rgb(255 255 255 / 0.14);
+  --ring: var(--ir-cobalt-hi);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not(.light) {
-    color-scheme: dark;
-    --background: oklch(0.17 0.015 260);
-    --foreground: oklch(0.95 0.008 255);
-    --card: oklch(0.21 0.018 260);
-    --card-foreground: oklch(0.95 0.008 255);
-    --popover: oklch(0.23 0.018 260);
-    --popover-foreground: oklch(0.95 0.008 255);
-    --primary: oklch(0.76 0.1 255);
-    --primary-foreground: oklch(0.2 0.03 260);
-    --secondary: oklch(0.27 0.02 260);
-    --secondary-foreground: oklch(0.93 0.01 255);
-    --muted: oklch(0.25 0.018 260);
-    --muted-foreground: oklch(0.72 0.02 255);
-    --accent: oklch(0.28 0.025 260);
-    --accent-foreground: oklch(0.95 0.008 255);
-    --destructive: oklch(0.72 0.17 22);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 16%);
-    --ring: oklch(0.6 0.09 255);
-    --brand: oklch(0.76 0.1 255);
-    --brand-soft: oklch(0.3 0.05 258);
-    --brand-soft-foreground: oklch(0.86 0.06 255);
-    --warning-soft: oklch(0.3 0.04 75);
-    --warning-soft-foreground: oklch(0.88 0.07 85);
-  }
+:root.light {
+  color-scheme: light;
+  --ir-bg: #fafafb;
+  --ir-surface: #ffffff;
+  --ir-elevated: #ffffff;
+  --ir-secondary: #f2f2f6;
+  --ir-card: #ffffff;
+  --ir-cobalt-text: #2c3480;
+  --ir-cobalt-soft: rgb(44 52 128 / 0.08);
+  --ir-cobalt-soft-text: #2c3480;
+  --ir-text: #0b0b10;
+  --ir-text-secondary: #4f4f5c;
+  --ir-text-muted: #6e6e7a;
+  --ir-border: rgb(10 10 20 / 0.1);
+  --ir-success: #17804f;
+  --ir-success-soft: rgb(23 128 79 / 0.08);
+  --ir-warning: #9a6a0b;
+  --ir-warning-soft: rgb(229 180 84 / 0.14);
+  --ir-warning-text: #7a5208;
+  --ir-error: #c4323a;
+  --ir-info: #2e62c9;
+  --ir-feature-from: #ffffff;
+  --ir-feature-to: rgb(44 52 128 / 0.12);
+  --input: rgb(10 10 20 / 0.16);
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring/60;
   }
   html {
     @apply font-sans antialiased;
+    font-feature-settings: 'ss01', 'cv11';
   }
   body {
     @apply min-h-dvh bg-background text-foreground;
     overflow-x: hidden;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ir-cobalt-hi);
+    outline-offset: 2px;
+  }
+  /* Components that already draw a cobalt ring don't need a second outline. */
+  [data-slot='button']:focus-visible,
+  [data-slot='input']:focus-visible,
+  [data-slot='checkbox']:focus-visible {
+    outline: none;
+  }
+  ::selection {
+    background: rgb(66 76 186 / 0.45);
+    color: var(--ir-white);
+  }
+}
+
+@utility font-display {
+  font-family: var(--font-serif);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+@utility eyebrow {
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ir-text-secondary);
+}
+
+@utility feature-gradient {
+  background-image: linear-gradient(160deg, var(--ir-feature-from) 30%, var(--ir-feature-to) 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

@@ -19,7 +19,8 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api")
 class RecommendationController {
-    private static final int SHORTLIST = 1000;
+    // Location is now a hard filter, so rank across the whole current catalogue (thousands of rows).
+    private static final int SHORTLIST = 5000;
     private static final int SAVES_LIMIT = 500;
     // Description is untrusted HTML: it is read only for matching and never returned.
     private static final String LISTING_COLUMNS = """

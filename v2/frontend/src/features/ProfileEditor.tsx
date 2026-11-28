@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Loader2Icon } from 'lucide-react';
+import { CheckIcon, Loader2Icon } from 'lucide-react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -19,6 +19,9 @@ type Props = {
   onSave: (preferences: Preferences) => void;
   onSkip?: () => void;
   onCancel?: () => void;
+  /** Shows a quiet "Saved" confirmation next to the submit button until the form changes. */
+  saved?: boolean;
+  onDirty?: () => void;
 };
 
 type Problem = { field: 'roles' | 'locations' | 'year'; message: string };
@@ -39,7 +42,7 @@ function validate(roles: string[], locations: string[], year: string): Problem |
   return null;
 }
 
-export function ProfileEditor({ profile, busy, error, onSave, onSkip, onCancel }: Props) {
+export function ProfileEditor({ profile, busy, error, onSave, onSkip, onCancel, saved, onDirty }: Props) {
   const pending = profile.status === 'pending';
   const [roles, setRoles] = useState(profile.roles);
   const [roleDraft, setRoleDraft] = useState('');
@@ -49,6 +52,10 @@ export function ProfileEditor({ profile, busy, error, onSave, onSkip, onCancel }
   const [year, setYear] = useState(profile.graduationYear?.toString() ?? '');
   const [problem, setProblem] = useState<Problem | null>(null);
   const disabled = busy !== null;
+  const edited = <T,>(setter: (value: T) => void) => (value: T) => {
+    setter(value);
+    onDirty?.();
+  };
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -78,9 +85,9 @@ export function ProfileEditor({ profile, busy, error, onSave, onSkip, onCancel }
         <TagInput
           id="roles-input"
           values={roles}
-          onChange={setRoles}
+          onChange={edited(setRoles)}
           draft={roleDraft}
-          onDraftChange={setRoleDraft}
+          onDraftChange={edited(setRoleDraft)}
           placeholder="e.g. Software engineering intern"
           describedBy="roles-help"
           invalid={problem?.field === 'roles'}
@@ -97,19 +104,21 @@ export function ProfileEditor({ profile, busy, error, onSave, onSkip, onCancel }
         <TagInput
           id="locations-input"
           values={locations}
-          onChange={setLocations}
+          onChange={edited(setLocations)}
           draft={locationDraft}
-          onDraftChange={setLocationDraft}
-          placeholder="e.g. Toronto, ON"
+          onDraftChange={edited(setLocationDraft)}
+          placeholder="e.g. Bengaluru"
           describedBy="locations-help"
           invalid={problem?.field === 'locations'}
           disabled={disabled}
         />
-        <p id="locations-help" className="text-xs text-muted-foreground">Press Enter after each city or region. Up to 10.</p>
+        <p id="locations-help" className="text-xs text-muted-foreground">
+          Press Enter after each city or region. Up to 10. When set, Discover only shows listings in these places (plus remote ones if included below).
+        </p>
       </div>
       <div className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-end">
-        <Label className="flex cursor-pointer items-center gap-3 rounded-lg border p-3 font-normal">
-          <Checkbox checked={remote} onCheckedChange={(checked) => setRemote(checked === true)} disabled={disabled} />
+        <Label className="flex cursor-pointer items-center gap-3 rounded-lg border bg-surface p-3 font-normal">
+          <Checkbox checked={remote} onCheckedChange={(checked) => edited(setRemote)(checked === true)} disabled={disabled} />
           <span className="grid gap-0.5">
             <span className="font-medium">Include remote internships</span>
             <span className="text-xs text-muted-foreground">Show roles you can do from anywhere.</span>
@@ -128,14 +137,19 @@ export function ProfileEditor({ profile, busy, error, onSave, onSkip, onCancel }
             step={1}
             placeholder="2027"
             value={year}
-            onChange={(event) => setYear(event.target.value)}
+            onChange={(event) => edited(setYear)(event.target.value)}
             aria-invalid={problem?.field === 'year' || undefined}
             disabled={disabled}
             className="h-10 sm:w-32"
           />
         </div>
       </div>
-      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+      <div className="flex flex-col-reverse gap-2 border-t pt-5 sm:flex-row sm:items-center sm:justify-end">
+        {saved && busy === null && !problem && !error && (
+          <p role="status" className="inline-flex items-center gap-1.5 text-sm text-success sm:mr-auto">
+            <CheckIcon className="size-4" aria-hidden /> Saved
+          </p>
+        )}
         {pending && onSkip && (
           <Button type="button" variant="ghost" size="lg" className="h-10 px-4" disabled={disabled} onClick={onSkip}>
             {busy === 'skip' && <Loader2Icon className="animate-spin" />}

@@ -60,13 +60,43 @@ class RecommenderTest {
         var elsewhere = listing("Backend Engineer", "Berlin", 3);
         var preferences = new Recommender.Preferences(List.of("Backend"), List.of("Bangalore", "gurgaon"), true);
         var ranked = Recommender.personalized(List.of(elsewhere, remote, gurugram, bengaluru), preferences, NOW);
-        assertThat(ranked.getLast().listing()).isEqualTo(elsewhere);
+        assertThat(ranked).extracting(Recommender.Ranked::listing)
+                .containsExactlyInAnyOrder(bengaluru, gurugram, remote).doesNotContain(elsewhere);
         assertThat(Recommender.score(bengaluru, preferences, NOW).reasons()).contains("Bangalore");
         assertThat(Recommender.score(gurugram, preferences, NOW).reasons()).contains("gurgaon");
         assertThat(Recommender.score(remote, preferences, NOW).reasons()).contains("Remote-friendly");
         assertThat(Recommender.score(elsewhere, preferences, NOW).reasons())
                 .containsExactly("Matches Backend", "Posted 3 days ago");
         assertThat(Recommender.score(bengaluru, preferences, NOW).score()).isBetween(0, 100);
+    }
+
+    @Test
+    void preferredLocationsAreAHardFilterWithRemoteOnlyWhenRequested() {
+        var bengaluru = listing("Backend Intern", "Bengaluru, India", 1);
+        var remote = listing("Backend Intern", "Remote", 1);
+        var unknown = listing("Backend Intern", null, 1);
+        var pune = listing("Backend Intern", "Pune", 1);
+        var all = List.of(bengaluru, remote, unknown, pune);
+        var withRemote = new Recommender.Preferences(List.of("Backend"), List.of("Bengaluru"), true);
+        var withoutRemote = new Recommender.Preferences(List.of("Backend"), List.of("Bengaluru"), false);
+        var anywhere = new Recommender.Preferences(List.of("Backend"), List.of(), false);
+        assertThat(Recommender.personalized(all, withRemote, NOW)).extracting(Recommender.Ranked::listing)
+                .containsExactlyInAnyOrder(bengaluru, remote);
+        assertThat(Recommender.personalized(all, withoutRemote, NOW)).extracting(Recommender.Ranked::listing)
+                .containsExactly(bengaluru);
+        assertThat(Recommender.personalized(all, anywhere, NOW)).hasSize(4);
+    }
+
+    @Test
+    void remoteCountsOnlyWhenOpenToIndiaOrUnrestricted() {
+        assertThat(Recommender.remoteFromIndia(listing("Backend Intern", "Remote", 0))).isTrue();
+        assertThat(Recommender.remoteFromIndia(listing("Backend Intern", "Remote - India", 0))).isTrue();
+        assertThat(Recommender.remoteFromIndia(listing("Backend Intern", "Remote (APAC)", 0))).isTrue();
+        assertThat(Recommender.remoteFromIndia(listing("Backend Intern", "US-Remote", 0))).isFalse();
+        assertThat(Recommender.remoteFromIndia(listing("Backend Intern", "Remote-Friendly, United States", 0))).isFalse();
+        assertThat(Recommender.remoteFromIndia(listing("Remote Backend Intern", "San Francisco, CA", 0))).isFalse();
+        assertThat(Recommender.remoteFromIndia(listing("Remote Backend Intern", null, 0))).isTrue();
+        assertThat(Recommender.remoteFromIndia(listing("Backend Intern", "Bengaluru", 0))).isFalse();
     }
 
     @Test

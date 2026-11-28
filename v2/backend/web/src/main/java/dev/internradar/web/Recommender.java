@@ -39,6 +39,11 @@ final class Recommender {
     private static final Pattern INTERNSHIP = Pattern.compile(
             "\\b(interns?|internships?|trainees?|apprentices?|apprenticeships?)\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern REMOTE = Pattern.compile("\\b(remote|wfh|work from home)\\b", Pattern.CASE_INSENSITIVE);
+    // A remote role helps a student in India only when it is open there or names no region at all.
+    private static final Pattern OPEN_REGIONS = Pattern.compile(
+            "\\b(india|apac|asia|global|worldwide|anywhere)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern REMOTE_WORDS = Pattern.compile(
+            "\\b(remote|wfh|work from home|friendly|first|only|fully|100%)\\b|[^\\p{L}\\p{N}]+", Pattern.CASE_INSENSITIVE);
     private static final Pattern TAG = Pattern.compile("<[^>]*>");
     private static final Pattern ENTITY = Pattern.compile("&#?[a-z0-9]+;", Pattern.CASE_INSENSITIVE);
     private static final Pattern NON_WORD = Pattern.compile("[^\\p{L}\\p{N}+#]+");
@@ -74,12 +79,16 @@ final class Recommender {
 
     private record Assessment(Ranked ranked, int roleIndex, double roleScore) {}
 
-    /** Personalized feed: listings matching no target role are excluded; roles are interleaved for diversity. */
+    /**
+     * Personalized feed: listings matching no target role or outside the preferred places are excluded;
+     * roles are interleaved for diversity.
+     */
     static List<Ranked> personalized(List<Listing> listings, Preferences preferences, Instant now) {
         var roles = targetRoles(preferences.roles());
         var groups = new LinkedHashMap<Integer, Deque<Assessment>>();
         listings.stream().map(listing -> assess(listing, preferences, roles, now))
                 .filter(assessment -> assessment.roleScore() > 0)
+                .filter(assessment -> withinPreferredPlaces(assessment.ranked().listing(), preferences))
                 .sorted(Comparator.comparingInt((Assessment a) -> a.ranked().score()).reversed()
                         .thenComparing(a -> a.ranked().listing(), newestFirst()))
                 .forEach(a -> groups.computeIfAbsent(a.roleIndex(), ignored -> new ArrayDeque<>()).add(a));
@@ -179,7 +188,7 @@ final class Recommender {
             total += LOCATION_POINTS;
             reasons.add(place);
         }
-        if (preferences.remote() && (mentionsRemote(listing.location()) || mentionsRemote(listing.title()))) {
+        if (preferences.remote() && remoteFromIndia(listing)) {
             total += REMOTE_POINTS;
             reasons.add("Remote-friendly");
         }
@@ -195,6 +204,17 @@ final class Recommender {
         int matched = 0;
         for (String word : wanted) if (present.contains(word)) matched++;
         return (double) matched / wanted.size();
+    }
+
+    /**
+     * Preferred locations are a hard filter: a listing must be in one of them, or be remote when the
+     * student accepts remote work. With no locations, every place qualifies.
+     */
+    static boolean withinPreferredPlaces(Listing listing, Preferences preferences) {
+        var wanted = preferences.locations();
+        if (wanted == null || wanted.stream().allMatch(value -> value == null || value.isBlank())) return true;
+        if (matchingLocation(listing.location(), wanted) != null) return true;
+        return preferences.remote() && remoteFromIndia(listing);
     }
 
     private static String matchingLocation(String listingLocation, List<String> wanted) {
@@ -218,6 +238,15 @@ final class Recommender {
 
     private static boolean mentionsRemote(String value) {
         return value != null && REMOTE.matcher(value).find();
+    }
+
+    /** Remote and either open to India/APAC/global or not tied to any named region; title is used only without a location. */
+    static boolean remoteFromIndia(Listing listing) {
+        var where = listing.location();
+        // Without a location, a remote title names no region restriction.
+        if (where == null || where.isBlank()) return mentionsRemote(listing.title());
+        if (!mentionsRemote(where)) return false;
+        return OPEN_REGIONS.matcher(where).find() || REMOTE_WORDS.matcher(where).replaceAll("").isBlank();
     }
 
     private static int freshness(Listing listing, Instant now) {

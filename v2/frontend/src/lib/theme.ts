@@ -9,13 +9,14 @@ const listeners = new Set<() => void>();
 function readPreference(): ThemePreference {
   try {
     const stored = window.localStorage.getItem(STORAGE_KEY);
-    return stored === 'light' || stored === 'dark' ? stored : 'system';
+    // Dark is the default; System must be stored explicitly because absence means dark.
+    return stored === 'light' || stored === 'system' ? stored : 'dark';
   } catch {
-    return 'system';
+    return 'dark';
   }
 }
 
-let preference: ThemePreference = typeof window !== 'undefined' ? readPreference() : 'system';
+let preference: ThemePreference = typeof window !== 'undefined' ? readPreference() : 'dark';
 
 function resolve(): 'light' | 'dark' {
   if (preference !== 'system') return preference;
@@ -41,7 +42,7 @@ export function initTheme() {
 export function setThemePreference(next: ThemePreference) {
   preference = next;
   try {
-    if (next === 'system') window.localStorage.removeItem(STORAGE_KEY);
+    if (next === 'dark') window.localStorage.removeItem(STORAGE_KEY);
     else window.localStorage.setItem(STORAGE_KEY, next);
   } catch {
     // Storage can be unavailable (private mode); the choice still applies for this visit.
@@ -55,9 +56,9 @@ function subscribe(listener: () => void) {
 }
 
 export function useThemePreference() {
-  return useSyncExternalStore(subscribe, () => preference, () => 'system' as ThemePreference);
+  return useSyncExternalStore(subscribe, () => preference, () => 'dark' as ThemePreference);
 }
 
 export function useResolvedTheme() {
-  return useSyncExternalStore(subscribe, resolve, () => 'light' as const);
+  return useSyncExternalStore(subscribe, resolve, () => 'dark' as const);
 }

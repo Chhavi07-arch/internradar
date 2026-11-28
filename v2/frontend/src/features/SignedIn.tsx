@@ -1,31 +1,58 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { ErrorState } from '@/components/states';
 import { Skeleton } from '@/components/ui/skeleton';
 import { mutate, profileFailure, requestFailure, useResource } from '@/lib/api';
 import type { Preferences, Profile, Session } from '@/lib/api';
-import { LoadError } from './Feed';
-import { ProfileEditor } from './ProfileEditor';
+import { navigate, useRoute } from '@/lib/router';
+import { DiscoverPage } from './discover/DiscoverPage';
+import { Onboarding } from './Onboarding';
+import { ProfilePage } from './profile/ProfilePage';
 import type { Busy } from './ProfileEditor';
-import { Workspace } from './Workspace';
+import { SavedPage } from './saved/SavedPage';
+import { AppShell } from './shell/AppShell';
+import { useOptionalWorkspace, WorkspaceProvider } from './workspace-data';
 
-function greeting(session: Session) {
-  const first = session.name?.trim().split(/\s+/)[0];
-  return first ? `Welcome, ${first}` : 'Welcome';
+type Props = { session: Session; signingOut: boolean; onSignOut: () => void };
+
+function ProfileLoading() {
+  return (
+    <div className="mx-auto grid w-full max-w-[960px] gap-6 px-4 py-8 sm:px-6 lg:px-10" role="status" aria-label="Loading your profile">
+      <Skeleton className="h-10 w-72" />
+      <Skeleton className="h-4 w-96 max-w-full" />
+      <Skeleton className="h-28 w-full rounded-lg" />
+      <Skeleton className="h-64 w-full rounded-lg" />
+    </div>
+  );
 }
 
-export default function SignedIn({ session }: { session: Session }) {
+/** Shell whose Saved count reads the shared workspace data once it exists. */
+function Shell({ children, showNav, ...props }: Props & { showNav: boolean; children: React.ReactNode }) {
+  const workspace = useOptionalWorkspace();
+  return (
+    <AppShell {...props} showNav={showNav} savedCount={workspace?.savedCount ?? null}>
+      {children}
+    </AppShell>
+  );
+}
+
+export default function SignedIn(props: Props) {
+  const { session } = props;
+  const route = useRoute();
   const { state, retry, setState } = useResource<Profile>('/api/profile');
   const [busy, setBusy] = useState<Busy>(null);
   const [profileError, setProfileError] = useState('');
+
+  useEffect(() => {
+    document.title = `${route === 'saved' ? 'Saved' : route === 'profile' ? 'Profile' : 'Discover'} · InternRadar`;
+    window.scrollTo({ top: 0 });
+  }, [route]);
 
   async function updateProfile(preferences?: Preferences) {
     setBusy(preferences ? 'save' : 'skip');
     setProfileError('');
     try {
-      const response = preferences
-        ? await mutate('/api/profile', 'PUT', preferences)
-        : await mutate('/api/profile/skip', 'POST');
+      const response = preferences ? await mutate('/api/profile', 'PUT', preferences) : await mutate('/api/profile/skip', 'POST');
       const data: Profile = await response.json();
       setState({ status: 'ready', data });
       return true;
@@ -37,60 +64,58 @@ export default function SignedIn({ session }: { session: Session }) {
     }
   }
 
-  if (state.status === 'loading') {
-    return (
-      <div className="grid gap-4" role="status" aria-label="Loading your profile">
-        <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-10 w-full max-w-sm" />
-        <Skeleton className="h-48 w-full rounded-xl" />
-      </div>
-    );
+  async function finishOnboarding(preferences?: Preferences) {
+    if (await updateProfile(preferences)) navigate('discover');
   }
-  if (state.status === 'error') {
-    return <LoadError message={requestFailure('Could not load your profile.', state.error)} onRetry={retry} />;
+
+  if (state.status !== 'ready') {
+    return (
+      <Shell {...props} showNav={false}>
+        {state.status === 'loading' ? (
+          <ProfileLoading />
+        ) : (
+          <div className="mx-auto max-w-[960px] px-4 py-8 sm:px-6 lg:px-10">
+            <ErrorState message={requestFailure('Could not load your profile.', state.error)} onRetry={retry} />
+          </div>
+        )}
+      </Shell>
+    );
   }
 
   const profile = state.data;
   if (profile.status === 'pending') {
     return (
-      <div className="mx-auto grid max-w-2xl gap-6 py-2 sm:py-6">
-        <div className="grid gap-1">
-          <p className="text-sm font-medium text-brand">Set up your profile</p>
-          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{greeting(session)}</h1>
-          <p className="text-muted-foreground">A few details help InternRadar rank listings for you. You can change them any time.</p>
-        </div>
-        <Card className="p-4 sm:p-6">
-          <CardHeader className="px-0">
-            <CardTitle className="text-lg">What are you looking for?</CardTitle>
-            <CardDescription>Only target roles are required.</CardDescription>
-          </CardHeader>
-          <CardContent className="px-0">
-            <ProfileEditor
-              profile={profile}
-              busy={busy}
-              error={profileError}
-              onSave={(preferences) => void updateProfile(preferences)}
-              onSkip={() => void updateProfile()}
-            />
-          </CardContent>
-        </Card>
-      </div>
+      <Shell {...props} showNav={false}>
+        <Onboarding
+          session={session}
+          profile={profile}
+          busy={busy}
+          error={profileError}
+          onSave={(preferences) => void finishOnboarding(preferences)}
+          onSkip={() => void finishOnboarding()}
+        />
+      </Shell>
     );
   }
 
   return (
-    <div className="grid gap-6">
-      <div className="grid gap-1">
-        <h1 className="text-2xl font-semibold tracking-tight">{greeting(session)}</h1>
-        <p className="text-sm text-muted-foreground">Internships ranked against your profile.</p>
-      </div>
-      <Workspace
-        profile={profile}
-        busy={busy}
-        profileError={profileError}
-        onSaveProfile={updateProfile}
-        onClearProfileError={() => setProfileError('')}
-      />
-    </div>
+    <WorkspaceProvider>
+      <Shell {...props} showNav>
+        {route === 'saved' ? (
+          <SavedPage />
+        ) : route === 'profile' ? (
+          <ProfilePage
+            session={session}
+            profile={profile}
+            busy={busy}
+            error={profileError}
+            onSave={updateProfile}
+            onClearError={() => setProfileError('')}
+          />
+        ) : (
+          <DiscoverPage session={session} profile={profile} />
+        )}
+      </Shell>
+    </WorkspaceProvider>
   );
 }
