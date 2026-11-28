@@ -1,0 +1,275 @@
+package dev.internradar.web;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+/**
+ * Pure, deterministic ranking of catalogue listings for one student. No Spring or database access, so the
+ * scoring rules can be unit tested directly. Eligibility is never inferred: the catalogue has no structured
+ * eligibility data yet.
+ */
+final class Recommender {
+    static final int LIMIT = 50;
+
+    private static final int ROLE_TITLE_BASE = 30;
+    private static final int ROLE_TITLE_RANGE = 20;
+    private static final int ROLE_DESCRIPTION_BASE = 5;
+    private static final int ROLE_DESCRIPTION_RANGE = 10;
+    private static final int INTERNSHIP_POINTS = 15;
+    private static final int LOCATION_POINTS = 15;
+    private static final int REMOTE_POINTS = 10;
+    private static final int FRESHNESS_POINTS = 10;
+    private static final double FRESHNESS_HALF_LIFE_DAYS = 14;
+    private static final int DESCRIPTION_SCAN_CHARS = 20_000;
+
+    private static final Pattern INTERNSHIP = Pattern.compile(
+            "\\b(interns?|internships?|trainees?|apprentices?|apprenticeships?)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern REMOTE = Pattern.compile("\\b(remote|wfh|work from home)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern TAG = Pattern.compile("<[^>]*>");
+    private static final Pattern ENTITY = Pattern.compile("&#?[a-z0-9]+;", Pattern.CASE_INSENSITIVE);
+    private static final Pattern NON_WORD = Pattern.compile("[^\\p{L}\\p{N}+#]+");
+    private static final String[][] COMPOUNDS = {
+            {"\\bfront[\\s-]+end\\b", "frontend"},
+            {"\\bback[\\s-]+end\\b", "backend"},
+            {"\\bfull[\\s-]+stack\\b", "fullstack"},
+            {"\\bdev[\\s-]+ops\\b", "devops"},
+            {"\\bmachine learning\\b", "ml"},
+    };
+    private static final String[][] PLACE_ALIASES = {
+            {"bangalore", "bengaluru"},
+            {"gurgaon", "gurugram"},
+            {"bombay", "mumbai"},
+            {"madras", "chennai"},
+            {"calcutta", "kolkata"},
+            {"poona", "pune"},
+    };
+    private static final Set<String> GENERIC_ROLE_WORDS = Arrays.stream(new String[] {
+            "engineer", "engineering", "developer", "development", "dev", "programmer", "intern", "internship",
+            "trainee", "apprentice", "junior", "jr", "senior", "sr", "associate", "graduate", "grad", "entry",
+            "level", "role", "position", "job", "and", "or", "of", "the", "a", "an", "for", "in", "at", "to", "with"})
+            .map(Recommender::stem).collect(Collectors.toUnmodifiableSet());
+
+    private Recommender() {}
+
+    record Listing(UUID id, String title, String company, String location, String url, String description,
+                   Instant postedAt, Instant firstSeenAt, boolean active) {}
+
+    record Preferences(List<String> roles, List<String> locations, boolean remote) {}
+
+    record Ranked(Listing listing, int score, List<String> reasons, boolean internship) {}
+
+    private record Assessment(Ranked ranked, int roleIndex, double roleScore) {}
+
+    /** Personalized feed: listings matching no target role are excluded; roles are interleaved for diversity. */
+    static List<Ranked> personalized(List<Listing> listings, Preferences preferences, Instant now) {
+        var roles = targetRoles(preferences.roles());
+        var groups = new LinkedHashMap<Integer, Deque<Assessment>>();
+        listings.stream().map(listing -> assess(listing, preferences, roles, now))
+                .filter(assessment -> assessment.roleScore() > 0)
+                .sorted(Comparator.comparingInt((Assessment a) -> a.ranked().score()).reversed()
+                        .thenComparing(a -> a.ranked().listing(), newestFirst()))
+                .forEach(a -> groups.computeIfAbsent(a.roleIndex(), ignored -> new ArrayDeque<>()).add(a));
+        // Groups are created in order of their best item, so the strongest role leads each round.
+        var result = new ArrayList<Ranked>();
+        var queues = new ArrayList<>(groups.values());
+        while (result.size() < LIMIT && !queues.isEmpty()) {
+            for (var iterator = queues.iterator(); iterator.hasNext() && result.size() < LIMIT; ) {
+                var queue = iterator.next();
+                result.add(queue.poll().ranked());
+                if (queue.isEmpty()) iterator.remove();
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    /** Unpersonalized feed: the most recent listings, internships first. */
+    static List<Ranked> recent(List<Listing> listings, Instant now) {
+        return listings.stream().map(listing -> unpersonalized(listing, now))
+                .sorted(Comparator.comparing(Ranked::internship).reversed()
+                        .thenComparing(Ranked::listing, newestFirst()))
+                .limit(LIMIT).toList();
+    }
+
+    /** Scores one listing without excluding it, e.g. for a student's saved listings. */
+    static Ranked score(Listing listing, Preferences preferences, Instant now) {
+        if (preferences == null || preferences.roles().isEmpty()) return unpersonalized(listing, now);
+        return assess(listing, preferences, targetRoles(preferences.roles()), now).ranked();
+    }
+
+    static boolean isInternship(String title) {
+        return title != null && INTERNSHIP.matcher(title).find();
+    }
+
+    private static Ranked unpersonalized(Listing listing, Instant now) {
+        boolean internship = isInternship(listing.title());
+        var reasons = new ArrayList<String>();
+        if (internship) reasons.add("Internship");
+        if (ageDays(listing, now) <= 30) reasons.add("Recently posted");
+        int score = (internship ? INTERNSHIP_POINTS : 0) + freshness(listing, now);
+        return new Ranked(listing, score, List.copyOf(reasons), internship);
+    }
+
+    private record TargetRole(String label, Set<String> words) {}
+
+    private static List<TargetRole> targetRoles(List<String> roles) {
+        var targets = new ArrayList<TargetRole>();
+        for (String role : roles) {
+            if (role == null || role.isBlank()) continue;
+            var words = tokens(role);
+            var meaningful = new HashSet<>(words);
+            meaningful.removeAll(GENERIC_ROLE_WORDS);
+            // A role such as "Engineer" has no specific word; fall back to its generic words.
+            targets.add(new TargetRole(role.strip(), meaningful.isEmpty() ? words : meaningful));
+        }
+        return targets;
+    }
+
+    private static Assessment assess(Listing listing, Preferences preferences, List<TargetRole> roles, Instant now) {
+        var titleWords = tokens(listing.title());
+        Set<String> descriptionWords = null;
+        int bestIndex = -1;
+        double best = 0;
+        boolean bestInTitle = false;
+        for (int i = 0; i < roles.size(); i++) {
+            var words = roles.get(i).words();
+            if (words.isEmpty()) continue;
+            double titleShare = share(words, titleWords);
+            double score;
+            boolean inTitle = titleShare > 0;
+            if (inTitle) {
+                score = ROLE_TITLE_BASE + ROLE_TITLE_RANGE * titleShare;
+            } else {
+                if (descriptionWords == null) descriptionWords = tokens(plainText(listing.description()));
+                double descriptionShare = share(words, descriptionWords);
+                score = descriptionShare > 0 ? ROLE_DESCRIPTION_BASE + ROLE_DESCRIPTION_RANGE * descriptionShare : 0;
+            }
+            if (score > best) {
+                best = score;
+                bestIndex = i;
+                bestInTitle = inTitle;
+            }
+        }
+
+        var reasons = new ArrayList<String>();
+        double total = best;
+        if (bestIndex >= 0) {
+            reasons.add((bestInTitle ? "Matches " : "Mentions ") + roles.get(bestIndex).label());
+        }
+        boolean internship = isInternship(listing.title());
+        if (internship) {
+            total += INTERNSHIP_POINTS;
+            reasons.add("Internship");
+        }
+        var place = matchingLocation(listing.location(), preferences.locations());
+        if (place != null) {
+            total += LOCATION_POINTS;
+            reasons.add(place);
+        }
+        if (preferences.remote() && (mentionsRemote(listing.location()) || mentionsRemote(listing.title()))) {
+            total += REMOTE_POINTS;
+            reasons.add("Remote-friendly");
+        }
+        total += freshness(listing, now);
+        var age = ageLabel(listing, now);
+        if (age != null) reasons.add(age);
+
+        int score = (int) Math.max(0, Math.min(100, Math.round(total)));
+        return new Assessment(new Ranked(listing, score, List.copyOf(reasons), internship), bestIndex, best);
+    }
+
+    private static double share(Set<String> wanted, Set<String> present) {
+        int matched = 0;
+        for (String word : wanted) if (present.contains(word)) matched++;
+        return (double) matched / wanted.size();
+    }
+
+    private static String matchingLocation(String listingLocation, List<String> wanted) {
+        if (listingLocation == null || wanted == null) return null;
+        var haystack = place(listingLocation);
+        for (String location : wanted) {
+            if (location == null || location.isBlank()) continue;
+            var needle = place(location);
+            if (!needle.isEmpty() && haystack.contains(needle)) return location.strip();
+        }
+        return null;
+    }
+
+    private static String place(String value) {
+        var normalized = " " + NON_WORD.matcher(value.toLowerCase(Locale.ROOT)).replaceAll(" ").strip() + " ";
+        for (String[] alias : PLACE_ALIASES) {
+            normalized = normalized.replace(" " + alias[0] + " ", " " + alias[1] + " ");
+        }
+        return normalized.strip();
+    }
+
+    private static boolean mentionsRemote(String value) {
+        return value != null && REMOTE.matcher(value).find();
+    }
+
+    private static int freshness(Listing listing, Instant now) {
+        double days = ageDays(listing, now);
+        return (int) Math.round(FRESHNESS_POINTS * Math.pow(0.5, days / FRESHNESS_HALF_LIFE_DAYS));
+    }
+
+    private static double ageDays(Listing listing, Instant now) {
+        var reference = reference(listing);
+        if (reference == null || now == null) return Double.MAX_VALUE;
+        long seconds = Math.max(0, Duration.between(reference, now).getSeconds());
+        return seconds / 86_400.0;
+    }
+
+    private static String ageLabel(Listing listing, Instant now) {
+        double days = ageDays(listing, now);
+        if (days > 30) return null;
+        String verb = listing.postedAt() != null ? "Posted" : "Found";
+        long whole = (long) Math.floor(days);
+        if (whole == 0) return verb + " today";
+        if (whole == 1) return verb + " yesterday";
+        return verb + " " + whole + " days ago";
+    }
+
+    private static Instant reference(Listing listing) {
+        return listing.postedAt() != null ? listing.postedAt() : listing.firstSeenAt();
+    }
+
+    private static Comparator<Listing> newestFirst() {
+        return Comparator.comparing(Recommender::reference, Comparator.nullsLast(Comparator.reverseOrder()))
+                .thenComparing(Listing::id, Comparator.nullsLast(Comparator.naturalOrder()));
+    }
+
+    private static String plainText(String html) {
+        if (html == null) return "";
+        var limited = html.length() > DESCRIPTION_SCAN_CHARS ? html.substring(0, DESCRIPTION_SCAN_CHARS) : html;
+        return ENTITY.matcher(TAG.matcher(limited).replaceAll(" ")).replaceAll(" ");
+    }
+
+    static Set<String> tokens(String text) {
+        if (text == null || text.isBlank()) return Set.of();
+        var normalized = text.toLowerCase(Locale.ROOT);
+        for (String[] compound : COMPOUNDS) normalized = normalized.replaceAll(compound[0], compound[1]);
+        var words = new HashSet<String>();
+        for (String word : NON_WORD.split(normalized)) {
+            if (!word.isEmpty()) words.add(stem(word));
+        }
+        return words;
+    }
+
+    private static String stem(String word) {
+        return word.length() > 3 && word.endsWith("s") && !word.endsWith("ss")
+                ? word.substring(0, word.length() - 1) : word;
+    }
+}

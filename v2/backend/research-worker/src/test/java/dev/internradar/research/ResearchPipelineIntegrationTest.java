@@ -70,6 +70,8 @@ class ResearchPipelineIntegrationTest {
         assertEquals(0, count(jdbc, "catalogue.listings"));
         UUID source = jdbc.sql("SELECT id FROM catalogue.sources WHERE source_key = 'greenhouse:stripe'")
                 .query(UUID.class).single();
+        // Exercise one source deterministically; other seeded boards would add their own tasks.
+        jdbc.sql("UPDATE catalogue.sources SET enabled = false WHERE id <> :source").param("source", source).update();
 
         String broker = System.getenv(KAFKA);
         try (var admin = Admin.create(Map.of("bootstrap.servers", broker))) {

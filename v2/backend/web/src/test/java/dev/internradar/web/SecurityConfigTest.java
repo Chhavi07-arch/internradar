@@ -39,6 +39,8 @@ class SecurityConfigTest {
         mvc.perform(get("/api/profile")).andExpect(status().isUnauthorized())
                 .andExpect(header().doesNotExist("Location"));
         mvc.perform(get("/oauth2/authorization/google")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/recommendations")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/saves")).andExpect(status().isUnauthorized());
     }
 
     @Test

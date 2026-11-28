@@ -36,7 +36,8 @@ public final class GreenhouseClient {
     private static final Pattern BOARD_SLUG = Pattern.compile("[a-z0-9][a-z0-9_-]{0,127}");
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(20);
-    static final int MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+    // Large boards with descriptions approach 10 MB; keep a fixed bound well above that.
+    static final int MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 
     private static final JsonMapper JSON = JsonMapper.builder()
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,

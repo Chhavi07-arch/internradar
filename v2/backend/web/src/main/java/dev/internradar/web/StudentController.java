@@ -17,15 +17,17 @@ import tools.jackson.databind.json.JsonMapper;
 @RestController
 @RequestMapping("/api")
 class StudentController {
-    private static final Profile PENDING = new Profile("pending", List.of(), List.of(), false, null);
     private static final Profile SKIPPED = new Profile("skipped", List.of(), List.of(), false, null);
     private final JdbcClient jdbc;
     private final JsonMapper json = JsonMapper.builder().build();
     private final ObjectProvider<ClientRegistrationRepository> registrations;
+    private final StudentAccounts accounts;
 
-    StudentController(JdbcClient jdbc, ObjectProvider<ClientRegistrationRepository> registrations) {
+    StudentController(JdbcClient jdbc, ObjectProvider<ClientRegistrationRepository> registrations,
+            StudentAccounts accounts) {
         this.jdbc = jdbc;
         this.registrations = registrations;
+        this.accounts = accounts;
     }
 
     @GetMapping("/session")
@@ -73,23 +75,11 @@ class StudentController {
     }
 
     private Profile read(UUID id) {
-        return jdbc.sql("SELECT document::text FROM app.profiles WHERE account_id = :id")
-                .param("id", id).query(String.class).optional()
-                .map(document -> json.readValue(document, Profile.class)).orElse(PENDING);
+        return accounts.profile(id);
     }
 
     private UUID account(OidcUser user) {
-        if (user == null || user.getIssuer() == null || user.getSubject() == null || user.getSubject().isBlank()
-                || !Boolean.TRUE.equals(user.getEmailVerified()) || user.getEmail() == null || user.getEmail().isBlank()) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
-        }
-        return jdbc.sql("""
-                INSERT INTO app.accounts (issuer, subject, email, display_name)
-                VALUES (:issuer, :subject, :email, :name)
-                ON CONFLICT (issuer, subject) DO UPDATE SET email = excluded.email, display_name = excluded.display_name
-                RETURNING id
-                """).param("issuer", user.getIssuer().toString()).param("subject", user.getSubject())
-                .param("email", user.getEmail()).param("name", user.getFullName()).query(UUID.class).single();
+        return accounts.account(user);
     }
 
     private static List<String> clean(List<String> values) {

@@ -1,0 +1,116 @@
+package dev.internradar.web;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class RecommenderTest {
+    private static final Instant NOW = Instant.parse("2026-11-28T12:00:00Z");
+
+    @Test
+    void developerRoleMatchesEngineerTitleThroughItsSpecificWord() {
+        var backend = listing("Backend Engineer", "Bengaluru", 1);
+        var frontend = listing("Front-end Engineer", "Bengaluru", 1);
+        var ranked = Recommender.personalized(List.of(backend, frontend), prefs(List.of("Backend Developer")), NOW);
+        assertThat(ranked).extracting(r -> r.listing().title()).containsExactly("Backend Engineer");
+        assertThat(ranked.getFirst().reasons()).contains("Matches Backend Developer");
+        assertThat(Recommender.personalized(List.of(frontend), prefs(List.of("Frontend")), NOW)).hasSize(1);
+    }
+
+    @Test
+    void wholeWordMatchingAvoidsSubstringFalsePositives() {
+        var java = listing("JavaScript Engineer", null, 1);
+        assertThat(Recommender.personalized(List.of(java), prefs(List.of("Java")), NOW)).isEmpty();
+    }
+
+    @Test
+    void descriptionMatchIsWeakerThanTitleMatch() {
+        var inTitle = listing("Data Platform Engineer", null, 5);
+        var inDescription = new Recommender.Listing(UUID.randomUUID(), "Software Engineer", "Acme", null,
+                "https://example.test/d", "<p>Work with our <b>data</b> platform team</p>", NOW.minus(Duration.ofDays(1)),
+                NOW.minus(Duration.ofDays(1)), true);
+        var ranked = Recommender.personalized(List.of(inDescription, inTitle), prefs(List.of("Data")), NOW);
+        assertThat(ranked).extracting(r -> r.listing().title()).containsExactly("Data Platform Engineer", "Software Engineer");
+        assertThat(ranked.get(1).reasons()).contains("Mentions Data");
+        assertThat(ranked.get(0).score()).isGreaterThan(ranked.get(1).score());
+    }
+
+    @Test
+    void internshipTitlesAreBoosted() {
+        var job = listing("Backend Engineer", null, 1);
+        var intern = listing("Backend Engineering Intern", null, 1);
+        var ranked = Recommender.personalized(List.of(job, intern), prefs(List.of("Backend")), NOW);
+        assertThat(ranked.getFirst().listing()).isEqualTo(intern);
+        assertThat(ranked.getFirst().internship()).isTrue();
+        assertThat(ranked.getFirst().reasons()).contains("Internship");
+        assertThat(Recommender.isInternship("Internal Tools Engineer")).isFalse();
+        assertThat(Recommender.isInternship("Summer Internship 2027")).isTrue();
+        assertThat(Recommender.isInternship("Graduate Trainee")).isTrue();
+    }
+
+    @Test
+    void locationAliasesAndRemoteAreMatched() {
+        var bengaluru = listing("Backend Engineer", "Bengaluru, Karnataka, India", 3);
+        var gurugram = listing("Backend Engineer", "Gurugram", 3);
+        var remote = listing("Backend Engineer", "Remote - India", 3);
+        var elsewhere = listing("Backend Engineer", "Berlin", 3);
+        var preferences = new Recommender.Preferences(List.of("Backend"), List.of("Bangalore", "gurgaon"), true);
+        var ranked = Recommender.personalized(List.of(elsewhere, remote, gurugram, bengaluru), preferences, NOW);
+        assertThat(ranked.getLast().listing()).isEqualTo(elsewhere);
+        assertThat(Recommender.score(bengaluru, preferences, NOW).reasons()).contains("Bangalore");
+        assertThat(Recommender.score(gurugram, preferences, NOW).reasons()).contains("gurgaon");
+        assertThat(Recommender.score(remote, preferences, NOW).reasons()).contains("Remote-friendly");
+        assertThat(Recommender.score(elsewhere, preferences, NOW).reasons())
+                .containsExactly("Matches Backend", "Posted 3 days ago");
+        assertThat(Recommender.score(bengaluru, preferences, NOW).score()).isBetween(0, 100);
+    }
+
+    @Test
+    void personalizedFeedExcludesListingsMatchingNoRole() {
+        var sales = listing("Sales Intern", "Bengaluru", 0);
+        var ranked = Recommender.personalized(List.of(sales), prefs(List.of("Backend")), NOW);
+        assertThat(ranked).isEmpty();
+    }
+
+    @Test
+    void multipleRolesAreInterleavedSoOneRoleCannotCrowdOutAnother() {
+        var listings = new java.util.ArrayList<Recommender.Listing>();
+        for (int i = 0; i < 60; i++) listings.add(listing("Backend Engineering Intern " + i, null, 0));
+        var design = listing("Product Design Intern", null, 20);
+        var data = listing("Data Analyst", null, 25);
+        listings.add(design);
+        listings.add(data);
+        var ranked = Recommender.personalized(listings, prefs(List.of("Backend", "Product Design", "Data")), NOW);
+        assertThat(ranked).hasSize(Recommender.LIMIT);
+        assertThat(ranked.subList(0, 3)).extracting(Recommender.Ranked::listing).contains(design, data);
+        assertThat(ranked.getFirst().listing().title()).startsWith("Backend");
+    }
+
+    @Test
+    void unpersonalizedFeedListsInternshipsFirstThenNewest() {
+        var newJob = listing("Account Executive", null, 0);
+        var oldIntern = listing("Marketing Intern", null, 10);
+        var newIntern = listing("Software Intern", null, 1);
+        var undated = new Recommender.Listing(UUID.randomUUID(), "Ops Intern", "Acme", null, "https://example.test/u",
+                null, null, NOW.minus(Duration.ofDays(5)), true);
+        var ranked = Recommender.recent(List.of(newJob, oldIntern, undated, newIntern), NOW);
+        assertThat(ranked).extracting(Recommender.Ranked::listing).containsExactly(newIntern, undated, oldIntern, newJob);
+        assertThat(ranked.getFirst().reasons()).containsExactly("Internship", "Recently posted");
+        assertThat(ranked.getLast().reasons()).containsExactly("Recently posted");
+        assertThat(Recommender.score(newJob, null, NOW).reasons()).containsExactly("Recently posted");
+    }
+
+    private static Recommender.Preferences prefs(List<String> roles) {
+        return new Recommender.Preferences(roles, List.of(), false);
+    }
+
+    private static Recommender.Listing listing(String title, String location, int daysAgo) {
+        var posted = NOW.minus(Duration.ofDays(daysAgo));
+        return new Recommender.Listing(UUID.randomUUID(), title, "Acme", location,
+                "https://example.test/" + UUID.randomUUID(), null, posted, posted, true);
+    }
+}
