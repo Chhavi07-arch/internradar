@@ -29,6 +29,33 @@ class AshbyAdapterTest {
             """;
 
     @Test
+    void readsOnlyJobLocalCompensationAndPreservesTierCurrencyAndPeriod() throws Exception {
+        String paid = """
+                {"id":"paid","title":"Intern","jobUrl":"https://jobs.ashbyhq.com/sarvam/paid",
+                 "compensation":{"compensationTiers":[{"title":"India","components":[
+                   {"compensationType":"Salary","currencyCode":"INR","interval":"1 MONTH","minValue":25000,"maxValue":30000},
+                   {"compensationType":"EquityPercentage","interval":"NONE","minValue":0.25,"maxValue":0.5}
+                 ]},{"title":"US","components":[
+                   {"compensationType":"Salary","currencyCode":"USD","interval":"1 HOUR","minValue":27.50,"maxValue":32.50}
+                 ]}]}}
+                """;
+        var postings = parse("{\"compensation\":{\"compensationTierSummary\":\"EUR 300/week\"},\"jobs\":["
+                + paid + "," + REMOTE + "]}");
+        assertEquals(List.of("India: INR 25000–30000 / 1 month", "India: Equity: 0.25%–0.5%",
+                "US: USD 27.5–32.5 / 1 hour"), postings.getFirst().compensation());
+        assertEquals(List.of(), postings.getLast().compensation());
+    }
+
+    @Test
+    void acceptsJobLocalSummaryComponentsWithoutTiers() throws Exception {
+        var job = REMOTE.replace("\"id\":", """
+                "compensation":{"summaryComponents":[{"compensationType":"Salary","currencyCode":"GBP",
+                  "interval":"1 YEAR","minValue":50000,"maxValue":50000}]},"id":
+                """);
+        assertEquals(List.of("GBP 50000 / 1 year"), parse("{\"jobs\":[" + job + "]}").getFirst().compensation());
+    }
+
+    @Test
     void mapsListedJobsAndJoinsSecondaryLocations() throws Exception {
         var postings = parse("{\"apiVersion\":\"1\",\"jobs\":[" + INTERN + "," + UNLISTED + "," + REMOTE + "]}");
         assertEquals(List.of(
@@ -71,12 +98,12 @@ class AshbyAdapterTest {
 
     @Test
     void fetchesFixedHost() throws Exception {
-        var transport = new FixtureTransport().ok("https://api.ashbyhq.com/posting-api/job-board/sarvam",
+        var transport = new FixtureTransport().ok("https://api.ashbyhq.com/posting-api/job-board/sarvam?includeCompensation=true",
                 "{\"jobs\":[" + INTERN + "]}");
         var postings = new AshbyAdapter(transport.fetcher())
                 .fetch(new SourceRef(null, "ashby", "sarvam", "https://elsewhere.example/"));
         assertEquals(1, postings.size());
-        assertEquals(List.of(URI.create("https://api.ashbyhq.com/posting-api/job-board/sarvam")), transport.uris());
+        assertEquals(List.of(URI.create("https://api.ashbyhq.com/posting-api/job-board/sarvam?includeCompensation=true")), transport.uris());
     }
 
     private static List<Posting> parse(String payload) throws InvalidSnapshotException {

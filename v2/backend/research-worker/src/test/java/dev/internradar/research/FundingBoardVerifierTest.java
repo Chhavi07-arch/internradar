@@ -23,7 +23,7 @@ class FundingBoardVerifierTest {
                     + "\",\"jobUrl\":\"https://j/" + i + "\"}");
         }
         return new FixtureTransport()
-                .ok("https://api.ashbyhq.com/posting-api/job-board/" + slug, "{\"jobs\":[" + String.join(",", jobs) + "]}")
+                .ok("https://api.ashbyhq.com/posting-api/job-board/" + slug + "?includeCompensation=true", "{\"jobs\":[" + String.join(",", jobs) + "]}")
                 .ok("https://jobs.ashbyhq.com/" + slug, "<html><head><title>" + title + "</title></head></html>");
     }
 
@@ -62,9 +62,9 @@ class FundingBoardVerifierTest {
     void boardRejectedWhenEmptyOrMissingOrMalformed() throws Exception {
         assertEquals(Optional.empty(), check(ashby("acme", "Acme Jobs", List.of()), "Acme", "acme"));
         assertEquals(Optional.empty(), check(new FixtureTransport(), "Acme", "acme"));
-        var malformed = new FixtureTransport().ok("https://api.ashbyhq.com/posting-api/job-board/acme", "{\"jobs\":7}");
+        var malformed = new FixtureTransport().ok("https://api.ashbyhq.com/posting-api/job-board/acme?includeCompensation=true", "{\"jobs\":7}");
         assertEquals(Optional.empty(), check(malformed, "Acme", "acme"));
-        var noPage = new FixtureTransport().ok("https://api.ashbyhq.com/posting-api/job-board/acme",
+        var noPage = new FixtureTransport().ok("https://api.ashbyhq.com/posting-api/job-board/acme?includeCompensation=true",
                 "{\"jobs\":[{\"id\":\"1\",\"title\":\"E\",\"location\":\"Pune\",\"jobUrl\":\"https://j/1\"}]}");
         assertEquals(Optional.empty(), check(noPage, "Acme", "acme"));
     }
@@ -94,10 +94,10 @@ class FundingBoardVerifierTest {
         var none = new FixtureTransport();
         assertEquals(Optional.empty(), new FundingBoardVerifier.BoardFinder(none.fetcher()).find("Humyn Labs", LATER));
         assertEquals(List.of(
-                "https://api.ashbyhq.com/posting-api/job-board/humyn",
+                "https://api.ashbyhq.com/posting-api/job-board/humyn?includeCompensation=true",
                 "https://boards-api.greenhouse.io/v1/boards/humyn/jobs?content=true",
                 "https://api.lever.co/v0/postings/humyn?mode=json",
-                "https://api.ashbyhq.com/posting-api/job-board/humynai"), none.uris().subList(0, 4).stream().map(URI::toString).toList());
+                "https://api.ashbyhq.com/posting-api/job-board/humynai?includeCompensation=true"), none.uris().subList(0, 4).stream().map(URI::toString).toList());
         assertEquals(12, none.requests.size());
     }
 

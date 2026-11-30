@@ -40,6 +40,22 @@ class GreenhouseAdapterTest {
             """;
 
     @Test
+    void readsExplicitPayFromEscapedHtmlWithoutInferringUnpaid() throws Exception {
+        var postings = parse("""
+                {"jobs":[
+                  {"id":1,"title":"Intern","absolute_url":"https://example.com/1","content":
+                    "&lt;p&gt;Stipend:&lt;/p&gt;&lt;p&gt;&amp;#8377;25,000–30,000 per month&lt;/p&gt;&lt;p&gt;Team budget: $50,000 per year&lt;/p&gt;"},
+                  {"id":2,"title":"Intern","absolute_url":"https://example.com/2","content":
+                    "<p>Competitive compensation.</p><p>Unpaid internship experience is welcome on your resume.</p>"},
+                  {"id":3,"title":"Intern","absolute_url":"https://example.com/3","content":"<p>This is an unpaid internship.</p>"}
+                ]}
+                """);
+        assertEquals(List.of("Stipend: ₹25,000–30,000 per month"), postings.get(0).compensation());
+        assertTrue(postings.get(1).compensation().isEmpty());
+        assertEquals(List.of("This is an unpaid internship."), postings.get(2).compensation());
+    }
+
+    @Test
     void parsesCompleteSnapshotAndUsesFirstPublishedBeforeUpdatedAt() throws IOException {
         var postings = parse("{\"meta\":{\"total\":2},\"jobs\":[" + JOB + "," + """
                 {"id":40,"title":"Designer","absolute_url":"https://boards.greenhouse.io/a/jobs/40",

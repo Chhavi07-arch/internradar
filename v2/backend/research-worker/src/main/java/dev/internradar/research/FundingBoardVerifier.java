@@ -223,7 +223,7 @@ class FundingBoardVerifier {
 
         static String apiUrl(String kind, String slug) {
             return switch (kind) {
-                case AshbyAdapter.KIND -> "https://api.ashbyhq.com/posting-api/job-board/" + slug;
+                case AshbyAdapter.KIND -> "https://api.ashbyhq.com/posting-api/job-board/" + slug + "?includeCompensation=true";
                 case GreenhouseAdapter.KIND -> "https://boards-api.greenhouse.io/v1/boards/" + slug + "/jobs";
                 case LeverAdapter.KIND -> "https://api.lever.co/v0/postings/" + slug + "?mode=json";
                 default -> throw new IllegalArgumentException(kind);

@@ -3,6 +3,7 @@ package dev.internradar.web;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -20,6 +21,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.json.JsonMapper;
 
 /** Synchronous reads of the shared catalogue plus per-student saves. Never enqueues research. */
 @RestController
@@ -28,20 +30,26 @@ class RecommendationController {
     // Location is now a hard filter, so rank across the whole current catalogue (thousands of rows).
     private static final int SHORTLIST = 5000;
     private static final int SAVES_LIMIT = 500;
+    // Match the ingestion limits for structured compensation labels.
+    private static final int COMPENSATION_LIMIT = 6;
+    private static final int COMPENSATION_LENGTH = 240;
+    private static final String IS_OPEN = "(l.active AND (l.closes_at IS NULL OR l.closes_at > now()))";
     // Description is untrusted HTML: it is read only for matching and never returned.
     private static final String LISTING_COLUMNS = """
             l.id, l.title, c.name AS company, l.location, l.canonical_url AS url, l.posted_at, l.first_seen_at,
-            l.internship_hint, l.remote_hint, l.closes_on, l.closes_at, (l.active AND (l.closes_at IS NULL OR l.closes_at > now())) AS is_open,
+            l.internship_hint, l.remote_hint, l.closes_on, l.closes_at, %s AS is_open,
             left(l.description, 4000) AS description
-            """;
+            """.formatted(IS_OPEN);
     // Only listings with an http(s) URL are shown or saved, so a stored URL can never become a script link.
     private static final String LINKABLE = "l.canonical_url ~* '^https?://'";
     private final JdbcClient jdbc;
     private final StudentAccounts accounts;
+    private final JsonMapper json;
 
-    RecommendationController(JdbcClient jdbc, StudentAccounts accounts) {
+    RecommendationController(JdbcClient jdbc, StudentAccounts accounts, JsonMapper json) {
         this.jdbc = jdbc;
         this.accounts = accounts;
+        this.json = json;
     }
 
     @GetMapping("/recommendations")
@@ -65,24 +73,45 @@ class RecommendationController {
         var ids = ranked.stream().map(r -> r.listing().id()).toList();
         var saved = savedAmong(id, ids);
         var sources = sourcesOf(ids);
+        var compensation = compensationOf(ids);
         return new Recommendations(preferences != null, catalogueSize,
-                ranked.stream().map(r -> item(r, saved.contains(r.listing().id()), sources)).toList());
+                ranked.stream().map(r -> item(r, saved.contains(r.listing().id()), sources, compensation)).toList());
     }
 
     @GetMapping("/listings/{listingId}/evidence")
     List<Evidence> evidence(@AuthenticationPrincipal OidcUser user, @PathVariable UUID listingId) {
         accounts.account(user);
         return jdbc.sql("""
-                SELECT kind, board_slug, external_id, source_url, last_seen_at, observed_active
+                SELECT kind, board_slug, external_id, source_url, last_seen_at, observed_active, compensation
                 FROM catalogue.listing_evidence WHERE listing_id = :id
                 ORDER BY last_seen_at DESC, kind, board_slug, external_id LIMIT 50
                 """).param("id", listingId).query((rs, row) -> new Evidence(rs.getString("kind"),
                 rs.getString("board_slug"), rs.getString("external_id"), Links.http(rs.getString("source_url")),
-                instant(rs, "last_seen_at"), rs.getBoolean("observed_active"))).list();
+                instant(rs, "last_seen_at"), rs.getBoolean("observed_active"), compensation(rs.getString("compensation")))).list();
     }
 
     record Evidence(String kind, String board, String sourceId, String url, Instant lastObservedAt,
-                    boolean observedActive) {}
+                    boolean observedActive, List<String> compensation) {}
+
+    @GetMapping("/listings/{listingId}/details")
+    Details details(@AuthenticationPrincipal OidcUser user, @PathVariable UUID listingId) {
+        accounts.account(user);
+        // Current source permissions allow link-first coverage, not reuse of stored descriptions
+        // (see docs/source-evidence-v2.md). Empty sections mean no permitted excerpt is available.
+        return jdbc.sql("""
+                SELECT l.canonical_url AS url, l.closes_at, l.closes_on, %s AS is_open
+                FROM catalogue.listings l WHERE l.id = :id AND %s
+                """.formatted(IS_OPEN, LINKABLE)).param("id", listingId)
+                .query((rs, row) -> new Details(listingId, Links.http(rs.getString("url")), rs.getBoolean("is_open"),
+                        instant(rs, "closes_at"), rs.getObject("closes_on", LocalDate.class),
+                        List.of(), List.of(), List.of(), List.of(), List.of()))
+                .optional().filter(details -> details.url() != null)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+    }
+
+    record Details(UUID id, String url, boolean active, Instant closesAt, LocalDate closesOn,
+                   List<String> overview, List<String> responsibilities, List<String> requiredQualifications,
+                   List<String> preferredQualifications, List<String> eligibility) {}
 
     @GetMapping("/browse")
     ListingPage browse(@AuthenticationPrincipal OidcUser user,
@@ -129,9 +158,10 @@ class RecommendationController {
         var ids = shown.stream().map(Recommender.Listing::id).toList();
         var saved = savedAmong(account, ids);
         var kinds = sourcesOf(ids);
+        var compensation = compensationOf(ids);
         var profile = preferences(accounts.profile(account));
         var now = Instant.now();
-        return new ListingPage(shown.stream().map(l -> item(Recommender.score(l, profile, now), saved.contains(l.id()), kinds)).toList(), rows.size() > 25);
+        return new ListingPage(shown.stream().map(l -> item(Recommender.score(l, profile, now), saved.contains(l.id()), kinds, compensation)).toList(), rows.size() > 25);
     }
 
     record ListingPage(List<Item> items, boolean hasMore) {}
@@ -142,9 +172,11 @@ class RecommendationController {
         var preferences = preferences(accounts.profile(id));
         var now = Instant.now();
         var listings = savedListings(id);
-        var sources = sourcesOf(listings.stream().map(Recommender.Listing::id).toList());
+        var ids = listings.stream().map(Recommender.Listing::id).toList();
+        var sources = sourcesOf(ids);
+        var compensation = compensationOf(ids);
         return new Saves(listings.stream()
-                .map(listing -> item(Recommender.score(listing, preferences, now), true, sources)).toList());
+                .map(listing -> item(Recommender.score(listing, preferences, now), true, sources, compensation)).toList());
     }
 
     /**
@@ -198,10 +230,12 @@ class RecommendationController {
                         ? e.getKey().listing().closesAt().getEpochSecond() * -1
                         : e.getKey().listing().closesAt().getEpochSecond())
                 .thenComparing(e -> e.getKey().listing().id()));
-        var sources = sourcesOf(placed.stream().map(e -> e.getKey().listing().id()).toList());
+        var ids = placed.stream().map(e -> e.getKey().listing().id()).toList();
+        var sources = sourcesOf(ids);
+        var compensation = compensationOf(ids);
         var saved = savedIds;
         return new DeadlineResponse(upcoming, unknown, expired, placed.stream().map(e -> {
-            var item = item(e.getKey(), saved.contains(e.getKey().listing().id()), sources);
+            var item = item(e.getKey(), saved.contains(e.getKey().listing().id()), sources, compensation);
             return DeadlineItem.of(item, e.getValue().group().value, e.getValue().daysRemaining());
         }).toList());
     }
@@ -254,6 +288,44 @@ class RecommendationController {
         return result;
     }
 
+    /** Only one distinct compensation excerpt across current sightings is safe to show without context. */
+    private Map<UUID, String> compensationOf(List<UUID> listingIds) {
+        if (listingIds.isEmpty()) return Map.of();
+        var result = new HashMap<UUID, String>();
+        jdbc.sql("""
+                SELECT listing_id, min(pay.value #>> '{}') AS excerpt
+                FROM catalogue.listing_evidence
+                CROSS JOIN LATERAL jsonb_array_elements(compensation) AS pay(value)
+                WHERE listing_id IN (:ids) AND observed_active AND jsonb_typeof(pay.value) = 'string'
+                GROUP BY listing_id HAVING count(DISTINCT pay.value) = 1
+                """).param("ids", listingIds).query(rs -> {
+                    var excerpt = compensationText(rs.getString("excerpt"));
+                    if (excerpt != null) result.put(rs.getObject("listing_id", UUID.class), excerpt);
+                });
+        return result;
+    }
+
+    private List<String> compensation(String raw) {
+        if (raw == null) return List.of();
+        var values = json.readTree(raw); // PostgreSQL supplies valid JSONB, not an arbitrary string.
+        if (!values.isArray()) return List.of();
+        var excerpts = new ArrayList<String>();
+        for (var value : values) {
+            var excerpt = value.isString() ? compensationText(value.asString()) : null;
+            if (excerpt != null && !excerpts.contains(excerpt)) excerpts.add(excerpt);
+            if (excerpts.size() == COMPENSATION_LIMIT) break;
+        }
+        return List.copyOf(excerpts);
+    }
+
+    private static String compensationText(String value) {
+        // A structured pay label is plain text, never markup. Reject instead of truncating a range.
+        if (value == null || value.isBlank() || value.length() > COMPENSATION_LENGTH
+                || value.indexOf('<') >= 0 || value.indexOf('>') >= 0
+                || value.codePoints().anyMatch(Character::isISOControl)) return null;
+        return value.strip();
+    }
+
     static List<String> strings(java.sql.Array array) throws SQLException {
         if (array == null) return List.of();
         var values = new ArrayList<String>();
@@ -282,7 +354,7 @@ class RecommendationController {
         return new Recommender.Listing(rs.getObject("id", UUID.class), rs.getString("title"), rs.getString("company"),
                 rs.getString("location"), rs.getString("url"), rs.getString("description"),
                 instant(rs, "posted_at"), instant(rs, "first_seen_at"), rs.getBoolean("is_open"),
-                instant(rs, "closes_at"), rs.getBoolean("internship_hint"), rs.getBoolean("remote_hint"), rs.getObject("closes_on", java.time.LocalDate.class));
+                instant(rs, "closes_at"), rs.getBoolean("internship_hint"), rs.getBoolean("remote_hint"), rs.getObject("closes_on", LocalDate.class));
     }
 
     static Instant instant(ResultSet rs, String column) throws SQLException {
@@ -290,29 +362,32 @@ class RecommendationController {
         return value == null ? null : value.toInstant();
     }
 
-    private static Item item(Recommender.Ranked ranked, boolean saved, Map<UUID, List<String>> sources) {
+    private static Item item(Recommender.Ranked ranked, boolean saved, Map<UUID, List<String>> sources,
+                             Map<UUID, String> compensation) {
         var listing = ranked.listing();
         return new Item(listing.id(), listing.title(), listing.company(), listing.location(), listing.url(),
                 listing.postedAt(), listing.firstSeenAt(), ranked.internship(), ranked.score(), ranked.reasons(),
                 "not_specified", saved, listing.active(), listing.closesAt(),
-                sources.getOrDefault(listing.id(), List.of()), Recommender.remoteRegion(listing), listing.closesOn());
+                sources.getOrDefault(listing.id(), List.of()), Recommender.remoteRegion(listing), listing.closesOn(),
+                compensation.get(listing.id()));
     }
 
     record Recommendations(boolean personalized, int catalogueSize, List<Item> items) {}
     record Saves(List<Item> items) {}
     record Item(UUID id, String title, String company, String location, String url, Instant postedAt,
                 Instant firstSeenAt, boolean internship, int score, List<String> reasons, String eligibility,
-                boolean saved, boolean active, Instant closesAt, List<String> sources, String remoteRegion, java.time.LocalDate closesOn) {}
+                boolean saved, boolean active, Instant closesAt, List<String> sources, String remoteRegion, LocalDate closesOn,
+                String compensation) {}
     record DeadlineResponse(int upcomingCount, int unknownCount, int expiredCount, List<DeadlineItem> items) {}
     /** An {@link Item} plus its deadline group and Asia/Kolkata calendar days remaining. */
     record DeadlineItem(UUID id, String title, String company, String location, String url, Instant postedAt,
                         Instant firstSeenAt, boolean internship, int score, List<String> reasons, String eligibility,
-                        boolean saved, boolean active, Instant closesAt, List<String> sources, java.time.LocalDate closesOn, String group,
+                        boolean saved, boolean active, Instant closesAt, List<String> sources, LocalDate closesOn, String compensation, String group,
                         int daysRemaining) {
         static DeadlineItem of(Item item, String group, int daysRemaining) {
             return new DeadlineItem(item.id(), item.title(), item.company(), item.location(), item.url(),
                     item.postedAt(), item.firstSeenAt(), item.internship(), item.score(), item.reasons(),
-                    item.eligibility(), item.saved(), item.active(), item.closesAt(), item.sources(), item.closesOn(), group,
+                    item.eligibility(), item.saved(), item.active(), item.closesAt(), item.sources(), item.closesOn(), item.compensation(), group,
                     daysRemaining);
         }
     }

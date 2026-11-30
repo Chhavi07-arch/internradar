@@ -65,12 +65,39 @@ type Props = {
   preferredLocations?: string[];
 };
 
-type Observation = { kind: string; board: string | null; sourceId: string; url: string | null; lastObservedAt: string; observedActive: boolean };
+type Observation = { kind: string; board: string | null; sourceId: string; url: string | null; lastObservedAt: string; observedActive: boolean; compensation?: string[] };
+
+type PostingSections = Record<'overview' | 'responsibilities' | 'requiredQualifications' | 'preferredQualifications' | 'eligibility', string[]>;
+
+function PostingDetails({ id }: { id: string }) {
+  const { state, retry } = useResource<PostingSections>(`/api/listings/${encodeURIComponent(id)}/details`);
+  if (state.status === 'loading') return <p role="status">Loading job details…</p>;
+  if (state.status === 'error') return <p>Could not load job details. <button type="button" onClick={retry} className="underline">Retry</button></p>;
+  const sections = [
+    ['overview', 'Role overview'], ['responsibilities', 'Responsibilities'],
+    ['requiredQualifications', 'Required qualifications'], ['preferredQualifications', 'Preferred qualifications'],
+    ['eligibility', 'Eligibility criteria'],
+  ] as const;
+  return (
+    <div className="grid gap-3">
+      {sections.map(([key, title]) => (
+        <section key={key} className="grid gap-1">
+          <h4 className="font-semibold text-foreground">{title}</h4>
+          {state.data[key]?.length ? <ul className="grid gap-1">{state.data[key].map((text, i) => <li key={i}>{text}</li>)}</ul>
+            : <p>Not captured. Check the original posting.</p>}
+        </section>
+      ))}
+    </div>
+  );
+}
 
 function ListingEvidence({ item }: { item: Item }) {
   const { state, retry } = useResource<Observation[]>(`/api/listings/${encodeURIComponent(item.id)}/evidence`);
   return (
     <div className="grid gap-2 border-t pt-3 text-xs text-muted-foreground">
+      <PostingDetails id={item.id} />
+      <h4 className="font-semibold text-foreground">Compensation and sources</h4>
+      {state.status === 'ready' && !state.data.some(entry => entry.compensation?.length) && <p>Compensation not listed in captured sources.</p>}
       {item.reasons.length > 0 && <p>Ranking signals: {item.reasons.join(' · ')}</p>}
       {state.status === 'loading' && <p role="status">Loading source observations…</p>}
       {state.status === 'error' && <p>Could not load source observations. <button type="button" onClick={retry} className="underline">Retry</button></p>}
@@ -80,6 +107,7 @@ function ListingEvidence({ item }: { item: Item }) {
             <li key={`${entry.kind}:${entry.board}:${entry.sourceId}`} className="break-words">
               <span>{entry.kind}{entry.board ? ` / ${entry.board}` : ''} · ID {entry.sourceId}</span>
               <span> · Last observed <time dateTime={entry.lastObservedAt}>{new Date(entry.lastObservedAt).toLocaleString()}</time></span>
+              {entry.compensation?.map(pay => <p key={pay}>{pay}</p>)}
               {!entry.observedActive && <span> · No longer observed</span>}
               {entry.url && isSafeUrl(entry.url) && <a className="ml-2 underline" href={entry.url} target="_blank" rel="noopener noreferrer">Original posting</a>}
             </li>
@@ -119,7 +147,8 @@ export function OpportunityCard({ item, saving, onToggleSave, variant = 'discove
         <div className="flex items-start justify-between gap-4">
           <div className="grid min-w-0 gap-1">
             <h3 id={titleId} className="text-[15px] leading-snug font-semibold text-pretty break-words text-foreground">
-              {item.title}
+              <button type="button" className="text-left hover:underline" aria-expanded={details}
+                aria-controls={`${titleId}-details`} onClick={() => setDetails(!details)}>{item.title}</button>
             </h3>
             <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-muted-foreground">
               <span className="font-medium break-words text-foreground/85">{item.company}</span>
@@ -144,6 +173,7 @@ export function OpportunityCard({ item, saving, onToggleSave, variant = 'discove
                   <span>via {sources.join(', ')}</span>
                 </>
               )}
+              {item.compensation && <span className="font-medium text-foreground">{item.compensation}</span>}
             </p>
           </div>
           {showRelevance && <MatchIndicator score={item.score} className="hidden shrink-0 sm:grid" />}
@@ -167,7 +197,6 @@ export function OpportunityCard({ item, saving, onToggleSave, variant = 'discove
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <EligibilityNote />
           <div className="flex items-center gap-2">
-            <Button variant="ghost" size="sm" aria-expanded={details} onClick={() => setDetails(!details)}>Details</Button>
             <Button
               variant="ghost"
               size="sm"
@@ -194,7 +223,7 @@ export function OpportunityCard({ item, saving, onToggleSave, variant = 'discove
             )}
           </div>
         </div>
-        {details && <ListingEvidence item={item} />}
+        <div id={`${titleId}-details`} hidden={!details}>{details && <ListingEvidence item={item} />}</div>
       </div>
     </article>
   );

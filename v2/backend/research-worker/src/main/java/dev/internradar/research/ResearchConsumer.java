@@ -196,12 +196,13 @@ class ResearchConsumer {
                 .param("closes", posting.closesAt() == null ? null : posting.closesAt().atOffset(ZoneOffset.UTC))
                 .query(UUID.class).single();
         jdbc.sql("""
-                INSERT INTO catalogue.sightings (source_id, external_id, listing_id, source_url)
-                VALUES (:source, :external, :listing, :url)
+                INSERT INTO catalogue.sightings (source_id, external_id, listing_id, source_url, compensation)
+                VALUES (:source, :external, :listing, :url, CAST(:compensation AS jsonb))
                 ON CONFLICT (source_id, external_id) DO UPDATE SET
-                    source_url = excluded.source_url, last_seen_at = now(), consecutive_misses = 0
+                    source_url = excluded.source_url, compensation = excluded.compensation,
+                    last_seen_at = now(), consecutive_misses = 0
                 """).param("source", claim.source()).param("external", posting.externalId()).param("listing", listing)
-                .param("url", posting.canonicalUrl()).update();
+                .param("url", posting.canonicalUrl()).param("compensation", json.writeValueAsString(posting.compensation())).update();
     }
 
     private void fail(ResearchFetchRequested request, Claim claim, UUID token, IOException failure) {

@@ -34,6 +34,7 @@ export type Item = {
   saved: boolean;
   active: boolean;
   /** Application deadline when the source publishes one; most ATS boards don't. */
+  compensation?: string | null;
   closesAt: string | null;
   closesOn?: string | null;
   /** Source kinds the listing was found on, e.g. ["greenhouse", "ashby"]. */

@@ -48,6 +48,9 @@ class RecommendationIntegrationTest {
         var unknown = UUID.randomUUID();
         mvc.perform(get("/api/recommendations")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/saves")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/listings/" + unknown + "/details")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/listings/" + unknown + "/details").session(student.session()))
+                .andExpect(status().isNotFound());
         // A signed-out mutation fails the CSRF check before authentication.
         mvc.perform(put("/api/saves/" + unknown)).andExpect(status().isForbidden());
         mvc.perform(put("/api/saves/" + unknown).session(student.session())).andExpect(status().isForbidden());
@@ -88,8 +91,9 @@ class RecommendationIntegrationTest {
             for (String title : List.of("Quokkascript Developer Intern", "Wombatdb Engineer Intern",
                     "Unrelated Sales Intern", "Quokkascript Developer")) {
                 try (var insert = research.prepareStatement("""
-                        INSERT INTO catalogue.listings (company_id, canonical_url, title, location, posted_at, closes_at)
-                        VALUES (?, ?, ?, 'Bengaluru, India', ?, now() + interval '3 days') RETURNING id
+                        INSERT INTO catalogue.listings (company_id, canonical_url, title, location, posted_at, closes_at, description)
+                        VALUES (?, ?, ?, 'Bengaluru, India', ?, now() + interval '3 days',
+                                '<h2>Eligibility</h2><p>source-only marker</p><img src=x>') RETURNING id
                         """)) {
                     insert.setObject(1, company);
                     insert.setString(2, "https://jobs.example.test/" + run + "/" + seeded.size());
@@ -108,6 +112,26 @@ class RecommendationIntegrationTest {
                 complete(first, "Quokkascript", "internships");
                 complete(second, "Wombatdb", "any");
 
+                String pay = "INR 30,000–40,000 per month";
+                try (var sight = research.prepareStatement("""
+                        INSERT INTO catalogue.sightings (source_id, external_id, listing_id, source_url,
+                                                        consecutive_misses, compensation)
+                        SELECT id, ?, ?, ?, ?, CAST(? AS jsonb)
+                        FROM catalogue.sources WHERE source_key = ?
+                        """)) {
+                    var observed = List.of(List.of("ashby:sarvam", pay, "0"),
+                            List.of("lever:cred", "INR 20,000 per month", "2"),
+                            List.of("ashby:ema", pay, "0"));
+                    for (var row : observed) {
+                        sight.setString(1, run);
+                        sight.setObject(2, quokka);
+                        sight.setString(3, "https://jobs.example.test/" + run + "/0");
+                        sight.setInt(4, Integer.parseInt(row.get(2)));
+                        sight.setString(5, JSON.writeValueAsString(List.of(row.get(1))));
+                        sight.setString(6, row.get(0));
+                        assertThat(sight.executeUpdate()).isEqualTo(1);
+                    }
+                }
                 var firstFeed = feed(first);
                 var secondFeed = feed(second);
                 assertThat(firstFeed.path("personalized").asBoolean()).isTrue();
@@ -126,6 +150,37 @@ class RecommendationIntegrationTest {
                 var top = firstFeed.path("items").get(0);
                 assertThat(top.path("internship").asBoolean()).isTrue();
                 assertThat(top.path("active").asBoolean()).isTrue();
+                assertThat(top.path("compensation").asString()).isEqualTo(pay);
+                assertThat(secondFeed.path("items").get(0).path("compensation").isNull()).isTrue();
+                var detailsUrl = "/api/listings/" + quokka + "/details";
+                var details = mvc.perform(get(detailsUrl).session(first.session())).andExpect(status().isOk())
+                        .andExpect(jsonPath("$.id").value(quokka.toString()))
+                        .andExpect(jsonPath("$.url").value("https://jobs.example.test/" + run + "/0"))
+                        .andExpect(jsonPath("$.active").value(true))
+                        .andExpect(jsonPath("$.closesAt").isNotEmpty())
+                        .andReturn().getResponse().getContentAsString();
+                assertThat(details).doesNotContain("source-only marker", "<img", "description");
+                var sections = read(details);
+                for (String section : List.of("overview", "responsibilities", "requiredQualifications",
+                        "preferredQualifications", "eligibility")) {
+                    assertThat(sections.path(section).isArray()).isTrue();
+                    assertThat(sections.path(section).size()).isZero();
+                }
+                var evidence = read(mvc.perform(get("/api/listings/" + quokka + "/evidence").session(first.session()))
+                        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+                assertThat(evidence.size()).isEqualTo(3);
+                for (var sight : evidence) {
+                    String sourcePay = sight.path("observedActive").asBoolean() ? pay : "INR 20,000 per month";
+                    assertThat(sight.path("compensation")).isEqualTo(JSON.valueToTree(List.of(sourcePay)));
+                }
+                try (var change = research.prepareStatement("""
+                        UPDATE catalogue.sightings SET consecutive_misses = 0
+                        WHERE listing_id = ? AND consecutive_misses = 2
+                        """)) {
+                    change.setObject(1, quokka);
+                    assertThat(change.executeUpdate()).isEqualTo(1);
+                }
+                assertThat(feed(first).path("items").get(0).path("compensation").isNull()).isTrue();
                 assertThat(top.path("eligibility").asString()).isEqualTo("not_specified");
                 assertThat(top.path("reasons").toString()).contains("Matches Quokkascript", "Internship", "Bangalore");
 
@@ -155,6 +210,8 @@ class RecommendationIntegrationTest {
                     retire.setObject(1, quokka);
                     retire.executeUpdate();
                 }
+                mvc.perform(get(detailsUrl).session(first.session())).andExpect(status().isOk())
+                        .andExpect(jsonPath("$.active").value(false));
                 var saved = saves(first).path("items");
                 assertThat(saved.size()).isEqualTo(1);
                 assertThat(saved.get(0).path("active").asBoolean()).isFalse();

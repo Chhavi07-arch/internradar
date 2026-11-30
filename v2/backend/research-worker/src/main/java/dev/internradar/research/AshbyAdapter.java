@@ -31,7 +31,7 @@ public final class AshbyAdapter implements SourceAdapter {
     @Override
     public List<Posting> fetch(SourceRef source) throws IOException {
         String slug = SourceAdapter.requireSlug(source.boardSlug(), "Ashby");
-        return parseSnapshot(http.get(URI.create("https://api.ashbyhq.com/posting-api/job-board/" + slug),
+        return parseSnapshot(http.get(URI.create("https://api.ashbyhq.com/posting-api/job-board/" + slug + "?includeCompensation=true"),
                 "application/json"));
     }
 
@@ -84,7 +84,7 @@ public final class AshbyAdapter implements SourceAdapter {
                 continue; // validated like any other job, then left out of the snapshot
             }
             postings.add(new Posting(id, title, locations.isEmpty() ? null : String.join("; ", locations), url,
-                    description, publishedAt, null, intern, remote));
+                    description, publishedAt, null, intern, remote, null, false, CompensationEvidence.ashby(job, description)));
         }
         return List.copyOf(postings);
     }

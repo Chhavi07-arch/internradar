@@ -53,7 +53,7 @@ class ResearchPipelineIntegrationTest {
     private static final byte[] SNAPSHOT = """
             {"meta":{"total":1},"jobs":[{"id":123,"title":"Fixture Engineer",
               "absolute_url":"https://example.com/jobs/123","location":{"name":"Remote"},
-              "content":"Fixture description","first_published":"2026-01-01T00:00:00Z"}]}
+              "content":"<p>Salary: $25 per hour</p>","first_published":"2026-01-01T00:00:00Z"}]}
             """.getBytes(StandardCharsets.UTF_8);
 
     @Test
@@ -174,6 +174,8 @@ class ResearchPipelineIntegrationTest {
                 assertEquals(1, count(jdbc, "catalogue.listings"));
                 assertEquals(1, count(jdbc, "catalogue.sightings"));
                 assertEquals("Fixture Engineer", jdbc.sql("SELECT title FROM catalogue.listings").query(String.class).single());
+                assertEquals(JSON.readTree("[\"Salary: $25 per hour\"]"), JSON.readTree(jdbc
+                        .sql("SELECT compensation::text FROM catalogue.sightings").query(String.class).single()));
                 assertEquals(original.windowStart(), jdbc.sql("SELECT last_successful_window FROM catalogue.sources WHERE id = :source")
                         .param("source", source).query(OffsetDateTime.class).single().toInstant());
                 String catalogue = catalogueSnapshot(jdbc, source);

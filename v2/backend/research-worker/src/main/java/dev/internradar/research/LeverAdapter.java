@@ -69,10 +69,11 @@ public final class LeverAdapter implements SourceAdapter {
                 postedAt = Instant.ofEpochMilli(created.longValue());
             }
             String workplace = JSON.optionalText(job, "workplaceType", index);
-            postings.add(new Posting(id, title, location, url, JSON.optionalText(job, "descriptionPlain", index),
+            String description = JSON.optionalText(job, "descriptionPlain", index);
+            postings.add(new Posting(id, title, location, url, description,
                     postedAt, null,
                     commitment != null && commitment.toLowerCase(Locale.ROOT).contains("intern"),
-                    "remote".equals(workplace)));
+                    "remote".equals(workplace), null, false, CompensationEvidence.lever(job, description)));
         }
         return List.copyOf(postings);
     }

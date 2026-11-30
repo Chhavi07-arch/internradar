@@ -78,10 +78,12 @@ public final class GreenhouseAdapter implements SourceAdapter {
             Instant published = JSON.optionalTimestamp(job, "first_published", index);
             Instant updated = JSON.optionalTimestamp(job, "updated_at", index);
             var deadline = JSON.optionalDeadline(job, "application_deadline", index);
-            postings.add(new Posting(externalId, title, locationName, url, JSON.optionalText(job, "content", index),
+            String description = JSON.optionalText(job, "content", index);
+            postings.add(new Posting(externalId, title, locationName, url, description,
                     published != null ? published : updated, deadline == null ? null : deadline.cutoff(), INTERN.matcher(title).find(),
                     Names.mentionsRemote(locationName), deadline == null ? null : deadline.date(),
-                    job.has("application_deadline") && (deadline != null || job.path("application_deadline").isNull())));
+                    job.has("application_deadline") && (deadline != null || job.path("application_deadline").isNull()),
+                    CompensationEvidence.greenhouse(description)));
         }
         return List.copyOf(postings);
     }

@@ -26,6 +26,33 @@ class LeverAdapterTest {
             """;
 
     @Test
+    void prefersStructuredRangeAndFallsBackToExplicitSalaryText() throws Exception {
+        var paid = INTERN.replace("\"id\":", """
+                "salaryRange":{"currency":"USD","interval":"per-hour","min":20.25,"max":30},
+                "salaryDescriptionPlain":"The rate depends on experience.","id":
+                """);
+        var textOnly = REMOTE.replace("\"id\":", """
+                "salaryRange":{"min":"bad","max":2},"salaryDescription":"<p>€2,000–€2,400 per month</p>","id":
+                """);
+        var postings = parse("[" + paid + "," + textOnly + "]");
+        assertEquals(List.of("USD 20.25–30 / per-hour"), postings.getFirst().compensation());
+        assertEquals(List.of("€2,000–€2,400 per month"), postings.getLast().compensation());
+    }
+
+    @Test
+    void doesNotInventCurrencyPeriodOrPayStatus() throws Exception {
+        var unknown = INTERN.replace("\"id\":", """
+                "salaryRange":{"min":20,"max":30},"salaryDescriptionPlain":"Competitive salary","id":
+                """);
+        var noPeriod = REMOTE.replace("\"id\":", """
+                "salaryRange":{"currency":"CAD","max":90000},"id":
+                """);
+        var postings = parse("[" + unknown + "," + noPeriod + "]");
+        assertTrue(postings.getFirst().compensation().isEmpty());
+        assertEquals(List.of("Up to CAD 90000"), postings.getLast().compensation());
+    }
+
+    @Test
     void mapsLeverPostings() throws Exception {
         var postings = parse("[" + INTERN + "," + REMOTE + "]");
         assertEquals(List.of(
