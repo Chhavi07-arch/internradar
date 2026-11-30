@@ -1,14 +1,14 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { BookmarkCheckIcon, BookmarkIcon, ArrowUpRightIcon, InfoIcon, MapPinIcon } from 'lucide-react';
 
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { useResource } from '@/lib/api';
+import { JobDetails } from './JobDetails';
+import { Sheet } from '@/components/ui/sheet';
 import type { Item } from '@/lib/api';
 import { displayReasons, hasDeadlinePassed, isRemote, isSafeUrl, monogram, relativeTime, sourceLabels } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { MatchIndicator } from './MatchIndicator';
-import { ResumeTailor } from './ResumeTailor';
 
 function Tag({ children, tone = 'neutral' }: { children: React.ReactNode; tone?: 'neutral' | 'cobalt' | 'outline' | 'closed' }) {
   return (
@@ -66,64 +66,11 @@ type Props = {
   preferredLocations?: string[];
 };
 
-type Observation = { kind: string; board: string | null; sourceId: string; url: string | null; lastObservedAt: string; observedActive: boolean; compensation?: string[] };
-
-type PostingSections = Record<'overview' | 'responsibilities' | 'requiredQualifications' | 'preferredQualifications' | 'eligibility', string[]>;
-
-function PostingDetails({ item }: { item: Item }) {
-  const { state, retry } = useResource<PostingSections>(`/api/listings/${encodeURIComponent(item.id)}/details`);
-  const [tailoring, setTailoring] = useState(false);
-  if (state.status === 'loading') return <p role="status">Loading job details…</p>;
-  if (state.status === 'error') return <p>Could not load job details. <button type="button" onClick={retry} className="underline">Retry</button></p>;
-  const sections = [
-    ['overview', 'Role overview'], ['responsibilities', 'Responsibilities'],
-    ['requiredQualifications', 'Required qualifications'], ['preferredQualifications', 'Preferred qualifications'],
-    ['eligibility', 'Eligibility criteria'],
-  ] as const;
-  return (
-    <div className="grid gap-3">
-      {sections.map(([key, title]) => (
-        <section key={key} className="grid gap-1">
-          <h4 className="font-semibold text-foreground">{title}</h4>
-          {state.data[key]?.length ? <ul className="grid gap-1">{state.data[key].map((text, i) => <li key={i}>{text}</li>)}</ul>
-            : <p>Not captured. Check the original posting.</p>}
-        </section>
-      ))}
-      <Button type="button" variant="outline" aria-expanded={tailoring} onClick={() => setTailoring(!tailoring)}>Tailor résumé</Button>
-      {tailoring && <ResumeTailor item={item} requirements={[...state.data.requiredQualifications, ...state.data.eligibility]} />}
-    </div>
-  );
-}
-
-function ListingEvidence({ item }: { item: Item }) {
-  const { state, retry } = useResource<Observation[]>(`/api/listings/${encodeURIComponent(item.id)}/evidence`);
-  return (
-    <div className="grid gap-2 border-t pt-3 text-xs text-muted-foreground">
-      <PostingDetails item={item} />
-      <h4 className="font-semibold text-foreground">Compensation and sources</h4>
-      {state.status === 'ready' && !state.data.some(entry => entry.compensation?.length) && <p>Compensation not listed in captured sources.</p>}
-      {item.reasons.length > 0 && <p>Ranking signals: {item.reasons.join(' · ')}</p>}
-      {state.status === 'loading' && <p role="status">Loading source observations…</p>}
-      {state.status === 'error' && <p>Could not load source observations. <button type="button" onClick={retry} className="underline">Retry</button></p>}
-      {state.status === 'ready' && (state.data.length === 0 ? <p>No source observation recorded.</p> : (
-        <ul className="grid gap-2" aria-label="Source observations">
-          {state.data.map((entry) => (
-            <li key={`${entry.kind}:${entry.board}:${entry.sourceId}`} className="break-words">
-              <span>{entry.kind}{entry.board ? ` / ${entry.board}` : ''} · ID {entry.sourceId}</span>
-              <span> · Last observed <time dateTime={entry.lastObservedAt}>{new Date(entry.lastObservedAt).toLocaleString()}</time></span>
-              {entry.compensation?.map(pay => <p key={pay}>{pay}</p>)}
-              {!entry.observedActive && <span> · No longer observed</span>}
-              {entry.url && isSafeUrl(entry.url) && <a className="ml-2 underline" href={entry.url} target="_blank" rel="noopener noreferrer">Original posting</a>}
-            </li>
-          ))}
-        </ul>
-      ))}
-    </div>
-  );
-}
-
 export function OpportunityCard({ item, saving, onToggleSave, variant = 'discover', showRelevance = false, preferredLocations }: Props) {
-  const [details, setDetails] = useState(false);
+  const [details, setDetails] = useState<'details' | 'tailor' | null>(null);
+  const titleButton = useRef<HTMLButtonElement>(null);
+  const tailorButton = useRef<HTMLButtonElement>(null);
+  const [returnToTailor, setReturnToTailor] = useState(false);
   const posted = relativeTime(item.postedAt);
   const seen = posted ? null : relativeTime(item.firstSeenAt);
   const closed = !item.active || hasDeadlinePassed(item);
@@ -151,8 +98,8 @@ export function OpportunityCard({ item, saving, onToggleSave, variant = 'discove
         <div className="flex items-start justify-between gap-4">
           <div className="grid min-w-0 gap-1">
             <h3 id={titleId} className="text-[15px] leading-snug font-semibold text-pretty break-words text-foreground">
-              <button type="button" className="text-left hover:underline" aria-expanded={details}
-                aria-controls={`${titleId}-details`} onClick={() => setDetails(!details)}>{item.title}</button>
+              <button type="button" className="text-left hover:underline" ref={titleButton} aria-haspopup="dialog" aria-expanded={details !== null}
+                onClick={() => { setReturnToTailor(false); setDetails('details'); }}>{item.title}</button>
             </h3>
             <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-muted-foreground">
               <span className="font-medium break-words text-foreground/85">{item.company}</span>
@@ -200,7 +147,9 @@ export function OpportunityCard({ item, saving, onToggleSave, variant = 'discove
 
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <EligibilityNote />
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button ref={tailorButton} variant="ghost" size="sm" aria-haspopup="dialog"
+              onClick={() => { setReturnToTailor(true); setDetails('tailor'); }}>Tailor résumé</Button>
             <Button
               variant="ghost"
               size="sm"
@@ -227,7 +176,10 @@ export function OpportunityCard({ item, saving, onToggleSave, variant = 'discove
             )}
           </div>
         </div>
-        <div id={`${titleId}-details`} hidden={!details}>{details && <ListingEvidence item={item} />}</div>
+        <Sheet side="right" open={details !== null} onOpenChange={(open) => { if (!open) setDetails(null); }}
+          finalFocus={returnToTailor ? tailorButton : titleButton} title={item.title}>
+          {details && <JobDetails item={item} remote={remote} startTailoring={details === 'tailor'} />}
+        </Sheet>
       </div>
     </article>
   );

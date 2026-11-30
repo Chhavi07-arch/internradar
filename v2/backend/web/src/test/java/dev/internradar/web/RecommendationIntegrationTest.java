@@ -159,7 +159,20 @@ class RecommendationIntegrationTest {
                         .andExpect(jsonPath("$.active").value(true))
                         .andExpect(jsonPath("$.closesAt").isNotEmpty())
                         .andReturn().getResponse().getContentAsString();
-                assertThat(details).doesNotContain("source-only marker", "<img", "description");
+                assertThat(details).doesNotContain("source-only marker", "<img");
+                assertThat(read(details).path("contextAvailability").asString()).isEqualTo("captured_not_displayed");
+                var contextUrl = "/api/listings/" + quokka + "/context";
+                var extracted = mvc.perform(post(contextUrl + "/extract").session(first.session())
+                        .header(first.header(), first.token()).contentType("application/json")
+                        .content(JSON.writeValueAsString(java.util.Map.of("text", "Requirements:\n- Private fixture skill\nPreferred qualifications:\n- Optional fixture skill"))))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.requiredQualifications[0]").value("Private fixture skill"))
+                        .andReturn().getResponse().getContentAsString();
+                mvc.perform(get(contextUrl).session(first.session())).andExpect(jsonPath("$.requiredQualifications").isEmpty());
+                mvc.perform(put(contextUrl).session(first.session()).header(first.header(), first.token())
+                        .contentType("application/json").content(extracted)).andExpect(status().isOk());
+                mvc.perform(get(contextUrl).session(first.session()))
+                        .andExpect(jsonPath("$.requiredQualifications[0]").value("Private fixture skill"));
+                mvc.perform(get(contextUrl).session(second.session())).andExpect(jsonPath("$.requiredQualifications").isEmpty());
                 var sections = read(details);
                 for (String section : List.of("overview", "responsibilities", "requiredQualifications",
                         "preferredQualifications", "eligibility")) {

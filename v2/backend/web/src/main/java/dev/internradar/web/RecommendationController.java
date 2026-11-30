@@ -99,18 +99,23 @@ class RecommendationController {
         // Current source permissions allow link-first coverage, not reuse of stored descriptions
         // (see docs/source-evidence-v2.md). Empty sections mean no permitted excerpt is available.
         return jdbc.sql("""
-                SELECT l.canonical_url AS url, l.closes_at, l.closes_on, %s AS is_open
-                FROM catalogue.listings l WHERE l.id = :id AND %s
+                SELECT l.canonical_url AS url, l.title, c.name AS company, l.location, l.closes_at, l.closes_on,
+                       %s AS is_open, COALESCE(l.description ~ '[^[:space:]]', false) AS description_present
+                FROM catalogue.listings l JOIN catalogue.companies c ON c.id = l.company_id
+                WHERE l.id = :id AND %s
                 """.formatted(IS_OPEN, LINKABLE)).param("id", listingId)
-                .query((rs, row) -> new Details(listingId, Links.http(rs.getString("url")), rs.getBoolean("is_open"),
+                .query((rs, row) -> new Details(listingId, Links.http(rs.getString("url")), rs.getString("title"),
+                        rs.getString("company"), rs.getString("location"), rs.getBoolean("is_open"),
                         instant(rs, "closes_at"), rs.getObject("closes_on", LocalDate.class),
+                        rs.getBoolean("description_present") ? "captured_not_displayed" : "not_observed",
                         List.of(), List.of(), List.of(), List.of(), List.of()))
                 .optional().filter(details -> details.url() != null)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
     }
 
-    record Details(UUID id, String url, boolean active, Instant closesAt, LocalDate closesOn,
-                   List<String> overview, List<String> responsibilities, List<String> requiredQualifications,
+    record Details(UUID id, String url, String title, String company, String location, boolean active,
+                   Instant closesAt, LocalDate closesOn, String contextAvailability, List<String> overview,
+                   List<String> responsibilities, List<String> requiredQualifications,
                    List<String> preferredQualifications, List<String> eligibility) {}
 
     @GetMapping("/browse")
