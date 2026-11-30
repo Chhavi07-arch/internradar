@@ -1,9 +1,11 @@
+import { useState } from 'react';
 import { BookmarkCheckIcon, BookmarkIcon, ArrowUpRightIcon, InfoIcon, MapPinIcon } from 'lucide-react';
 
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useResource } from '@/lib/api';
 import type { Item } from '@/lib/api';
-import { displayReasons, isRemote, isSafeUrl, monogram, relativeTime, sourceLabels } from '@/lib/format';
+import { displayReasons, hasDeadlinePassed, isRemote, isSafeUrl, monogram, relativeTime, sourceLabels } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { MatchIndicator } from './MatchIndicator';
 
@@ -40,7 +42,7 @@ export function CompanyMonogram({ company, className }: { company: string; class
 export function EligibilityNote() {
   return (
     <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-      Eligibility not specified
+      Eligibility unknown
       <Tooltip>
         <TooltipTrigger
           className="inline-flex size-5 items-center justify-center rounded text-subtle transition-colors hover:text-foreground"
@@ -48,7 +50,7 @@ export function EligibilityNote() {
         >
           <InfoIcon className="size-3.5" aria-hidden />
         </TooltipTrigger>
-        <TooltipContent>Current sources don’t publish structured eligibility.</TooltipContent>
+        <TooltipContent>Check the posting for eligibility and any location or work authorization requirements.</TooltipContent>
       </Tooltip>
     </span>
   );
@@ -63,14 +65,42 @@ type Props = {
   preferredLocations?: string[];
 };
 
+type Observation = { kind: string; board: string | null; sourceId: string; url: string | null; lastObservedAt: string; observedActive: boolean };
+
+function ListingEvidence({ item }: { item: Item }) {
+  const { state, retry } = useResource<Observation[]>(`/api/listings/${encodeURIComponent(item.id)}/evidence`);
+  return (
+    <div className="grid gap-2 border-t pt-3 text-xs text-muted-foreground">
+      {item.reasons.length > 0 && <p>Ranking signals: {item.reasons.join(' · ')}</p>}
+      {state.status === 'loading' && <p role="status">Loading source observations…</p>}
+      {state.status === 'error' && <p>Could not load source observations. <button type="button" onClick={retry} className="underline">Retry</button></p>}
+      {state.status === 'ready' && (state.data.length === 0 ? <p>No source observation recorded.</p> : (
+        <ul className="grid gap-2" aria-label="Source observations">
+          {state.data.map((entry) => (
+            <li key={`${entry.kind}:${entry.board}:${entry.sourceId}`} className="break-words">
+              <span>{entry.kind}{entry.board ? ` / ${entry.board}` : ''} · ID {entry.sourceId}</span>
+              <span> · Last observed <time dateTime={entry.lastObservedAt}>{new Date(entry.lastObservedAt).toLocaleString()}</time></span>
+              {!entry.observedActive && <span> · No longer observed</span>}
+              {entry.url && isSafeUrl(entry.url) && <a className="ml-2 underline" href={entry.url} target="_blank" rel="noopener noreferrer">Original posting</a>}
+            </li>
+          ))}
+        </ul>
+      ))}
+    </div>
+  );
+}
+
 export function OpportunityCard({ item, saving, onToggleSave, variant = 'discover', showRelevance = false, preferredLocations }: Props) {
+  const [details, setDetails] = useState(false);
   const posted = relativeTime(item.postedAt);
   const seen = posted ? null : relativeTime(item.firstSeenAt);
-  const closed = variant === 'saved' && !item.active;
-  const remote = isRemote(item);
+  const closed = !item.active || hasDeadlinePassed(item);
+  const remote = item.remoteRegion === 'india_compatible' ? 'Remote · India-compatible'
+    : item.remoteRegion === 'restricted_elsewhere' ? 'Remote · other region listed'
+      : item.remoteRegion === 'region_not_stated' ? 'Remote · region not stated'
+        : !item.remoteRegion && isRemote(item) ? 'Mentions remote' : null;
   const reasons = variant === 'discover' ? displayReasons(item, preferredLocations) : [];
   const titleId = `opp-title-${item.id}`;
-  const canApply = isSafeUrl(item.url) && !closed;
   const sources = sourceLabels(item);
 
   return (
@@ -123,7 +153,7 @@ export function OpportunityCard({ item, saving, onToggleSave, variant = 'discove
           <ul className="flex flex-wrap gap-1.5" aria-label="Highlights">
             {closed && <li><Tag tone="closed">Closed</Tag></li>}
             {item.internship && <li><Tag tone="outline">Internship</Tag></li>}
-            {remote && <li><Tag tone="outline">Remote</Tag></li>}
+            {remote && <li><Tag tone="outline">{remote}</Tag></li>}
             {reasons.map((reason) => (
               <li key={reason.label}>
                 <Tag tone={reason.kind === 'match' ? 'cobalt' : 'neutral'}>{reason.label}</Tag>
@@ -137,6 +167,7 @@ export function OpportunityCard({ item, saving, onToggleSave, variant = 'discove
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <EligibilityNote />
           <div className="flex items-center gap-2">
+            <Button variant="ghost" size="sm" aria-expanded={details} onClick={() => setDetails(!details)}>Details</Button>
             <Button
               variant="ghost"
               size="sm"
@@ -149,20 +180,21 @@ export function OpportunityCard({ item, saving, onToggleSave, variant = 'discove
               {item.saved ? <BookmarkCheckIcon aria-hidden className="fill-current/20" /> : <BookmarkIcon aria-hidden />}
               {variant === 'saved' ? 'Remove' : item.saved ? 'Saved' : 'Save'}
             </Button>
-            {canApply && (
+            {isSafeUrl(item.url) && (
               <a
                 href={item.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'h-8 px-3')}
+                className={cn(buttonVariants({ variant: closed ? 'ghost' : 'outline', size: 'sm' }), 'h-8 px-3')}
               >
-                Apply
+                {closed ? 'View posting' : 'Apply'}
                 <ArrowUpRightIcon data-icon="inline-end" aria-hidden />
-                <span className="sr-only">to {item.title} at {item.company} (opens in a new tab)</span>
+                <span className="sr-only">{closed ? 'for' : 'to'} {item.title} at {item.company} (opens in a new tab)</span>
               </a>
             )}
           </div>
         </div>
+        {details && <ListingEvidence item={item} />}
       </div>
     </article>
   );

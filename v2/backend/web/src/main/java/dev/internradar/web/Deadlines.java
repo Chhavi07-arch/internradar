@@ -38,8 +38,12 @@ final class Deadlines {
      * daysRemaining 0, since the listing can no longer be applied to.
      */
     static Placement place(Instant closesAt, Instant now) {
+        return place(closesAt, null, now);
+    }
+
+    static Placement place(Instant closesAt, LocalDate closesOn, Instant now) {
         if (closesAt == null) return null;
-        int days = (int) ChronoUnit.DAYS.between(today(now), LocalDate.ofInstant(closesAt, ZONE));
+        int days = (int) ChronoUnit.DAYS.between(today(now), closesOn != null ? closesOn : LocalDate.ofInstant(closesAt, ZONE));
         if (!closesAt.isAfter(now)) {
             return closesAt.isBefore(now.minus(EXPIRED_WINDOW)) ? null : new Placement(Group.EXPIRED, days);
         }

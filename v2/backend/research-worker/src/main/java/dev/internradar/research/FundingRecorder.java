@@ -7,6 +7,7 @@ import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 /** Records feed items as funding mentions, merging reports of one round into one event. */
@@ -39,16 +40,18 @@ final class FundingRecorder {
             }
             Instant published = item.publishedAt() == null ? fetchedAt : item.publishedAt();
             UUID companyId = companies.get(norm);
-            var existing = store.findEvent(norm, published, SAME_ROUND_WINDOW);
+            var candidates = item.publishedAt() == null ? List.<FundingStore.Event>of()
+                    : store.findEvents(norm, published, SAME_ROUND_WINDOW).stream()
+                            .filter(event -> sameRound(event, deal)).toList();
             UUID eventId;
-            if (existing.isEmpty()) {
+            if (candidates.size() != 1) {
                 eventId = store.insertEvent(new FundingStore.Event(null, deal.company(), norm, deal.round(),
                         deal.amountText(), deal.amountUsd(), deal.leadInvestors(), deal.sectors(), deal.tech(),
                         companyId, item.title(), item.url(), published));
                 created++;
             } else {
                 // Later reports often add what the first one lacked (round name, lead investor).
-                var event = existing.get();
+                var event = candidates.getFirst();
                 var sectors = new LinkedHashSet<>(event.sectors());
                 sectors.addAll(deal.sectors());
                 var merged = new FundingStore.Event(event.id(), event.company(), event.companyNorm(),
@@ -64,6 +67,16 @@ final class FundingRecorder {
             store.insertMention(eventId, feedSourceId, item.url(), item.title(), item.publishedAt());
         }
         return created;
+    }
+
+    private static boolean sameRound(FundingStore.Event event, HeadlineParser.Deal deal) {
+        // Exact comparable amounts corroborate identity; known conflicts or ambiguous matches stay separate.
+        return event.amountUsd() != null && Objects.equals(event.amountUsd(), deal.amountUsd())
+                && compatible(event.round(), deal.round()) && compatible(event.leadInvestors(), deal.leadInvestors());
+    }
+
+    private static boolean compatible(String earlier, String later) {
+        return earlier == null || later == null || earlier.strip().equalsIgnoreCase(later.strip());
     }
 
     private static <T> T first(T current, T later) {

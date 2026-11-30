@@ -4,11 +4,31 @@ import java.util.Collections;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ProfileCleaningTest {
+    @Test
+    void legacyProfileJsonInfersEmploymentPreferenceWithoutRewritingRoles() {
+        var json = JsonMapper.builder().build();
+        var legacy = json.readValue("""
+                {"status":"completed","roles":["AI Researcher","Internships"],"locations":[],"remote":false}
+                """, StudentController.Profile.class);
+        assertThat(legacy.employmentPreference()).isEqualTo("internships");
+        assertThat(legacy.roles()).containsExactly("AI Researcher", "Internships");
+
+        var specialized = json.readValue("""
+                {"status":"completed","roles":["AI Researcher Intern"],"locations":[],"remote":false}
+                """, StudentController.Profile.class);
+        assertThat(specialized.employmentPreference()).isEqualTo("any");
+
+        var explicit = new StudentController.Profile("completed", legacy.roles(), List.of(), false, null, "any");
+        var reloaded = json.readValue(json.writeValueAsString(explicit), StudentController.Profile.class);
+        assertThat(reloaded).isEqualTo(explicit);
+    }
+
     @Test
     void rolesAreDeduplicatedCaseInsensitivelyKeepingTheFirst() {
         assertThat(StudentController.cleanRoles(List.of(" Backend Intern", "backend intern", "Data Analyst")))

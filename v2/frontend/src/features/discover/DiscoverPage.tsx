@@ -48,7 +48,7 @@ function Banner({ tone, children }: { tone: 'cobalt' | 'warning'; children: Reac
 }
 
 export function DiscoverPage({ session, profile }: { session: Session; profile: Profile }) {
-  const { recommendations, retryRecommendations, saves, pendingIds, toggleSave, deadlines } = useWorkspace();
+  const { recommendations, retryRecommendations, recommendationsStale, saves, pendingIds, toggleSave, deadlines } = useWorkspace();
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const [focusId, setFocusId] = useState<string | null>(null);
   const wide = useMediaQuery('(min-width: 1280px)');
@@ -76,7 +76,7 @@ export function DiscoverPage({ session, profile }: { session: Session; profile: 
     return filters.sort === 'newest' ? [...list].sort((a, b) => referenceTime(b) - referenceTime(a)) : list;
   }, [items, filters, company, query]);
 
-  const filtering = filters.query.trim() !== '' || filters.internshipsOnly || filters.remoteOnly || company !== '';
+  const filtering = query !== '' || filters.internshipsOnly || filters.remoteOnly || company !== '';
   const set = <K extends keyof Filters>(key: K, value: Filters[K]) => setFilters((current) => ({ ...current, [key]: value }));
   const clearFilters = () => setFilters((current) => ({ ...NO_FILTERS, sort: current.sort }));
 
@@ -103,14 +103,14 @@ export function DiscoverPage({ session, profile }: { session: Session; profile: 
   const metrics: Metric[] = [
     { label: 'Open listings', value: data?.catalogueSize ?? null, hint: 'In the catalogue', loading },
     {
-      label: 'Matches for you',
-      value: data && personalized ? items.length : null,
-      hint: data && !personalized ? <a href={href('profile')} className="underline underline-offset-2 hover:text-foreground">Add roles to rank</a> : 'Your roles and locations',
+      label: personalized || !data ? 'Recommendations shown' : 'Recent listings shown',
+      value: data ? items.length : null,
+      hint: personalized ? 'In your ranked feed' : 'In the Discover feed',
       accent: true,
       loading,
     },
     {
-      label: personalized || !data ? 'Internships in matches' : 'Internships listed',
+      label: 'Internships in feed',
       value: data ? internships : null,
       hint: data ? `of ${plural(items.length, 'listing')}` : 'Internship titles',
       loading,
@@ -126,8 +126,8 @@ export function DiscoverPage({ session, profile }: { session: Session; profile: 
   let context: React.ReactNode = 'Loading your radar…';
   if (recommendations.status === 'error') context = 'Your recommendations couldn’t be loaded right now.';
   else if (data && data.catalogueSize === 0) context = 'No listings have been collected yet.';
-  else if (data && personalized) context = `${plural(items.length, 'listing')} of ${data.catalogueSize} match your roles and locations.`;
-  else if (data) context = `${plural(data.catalogueSize, 'open listing')}. Add target roles to rank them for you.`;
+  else if (data && personalized) context = `Showing ${plural(items.length, 'recommendation')} based on your preferences.`;
+  else if (data) context = `Showing ${plural(items.length, 'recent listing')}. Add target roles to get recommendations.`;
 
   return (
     <div className="mx-auto w-full max-w-[1320px] px-4 py-6 sm:px-6 lg:px-10 lg:py-8 xl:grid xl:grid-cols-[minmax(0,1fr)_320px] xl:gap-10">
@@ -137,9 +137,10 @@ export function DiscoverPage({ session, profile }: { session: Session; profile: 
 
         <section aria-labelledby="discover-heading" className="grid gap-4">
           <SectionHeading id="discover-heading" title={personalized ? 'Ranked for you' : 'Latest listings'}>
-            {personalized ? 'Ordered by relevance to your target roles, then freshness.' : 'Newest listings across current sources.'}
+            {personalized ? 'A ranked selection based on your roles and preferences.' : 'A selection of recent listings from current sources.'}
           </SectionHeading>
 
+          {recommendationsStale && !loading && <p role="status" className="text-sm text-muted-foreground">Could not refresh. Showing previously loaded recommendations. <button type="button" className="underline" onClick={retryRecommendations}>Retry refresh</button></p>}
           {loading && <LoadingSkeleton label="Loading recommendations" rows={4} />}
           {recommendations.status === 'error' && (
             <ErrorState message={requestFailure('Could not load recommendations.', recommendations.error)} onRetry={retryRecommendations} />
@@ -157,7 +158,7 @@ export function DiscoverPage({ session, profile }: { session: Session; profile: 
                 <Banner tone="cobalt">
                   <div className="grid gap-0.5">
                     <p className="text-sm font-medium text-foreground">These listings aren’t personalized yet</p>
-                    <p className="text-sm text-muted-foreground">Add your target roles and locations to rank them for you.</p>
+                    <p className="text-sm text-muted-foreground">Add target roles to get personalized recommendations.</p>
                   </div>
                   <a href={href('profile')} className="inline-flex h-8 shrink-0 items-center gap-1.5 self-start rounded-md bg-cobalt px-3 text-sm font-medium text-white transition-colors hover:bg-cobalt-hi sm:self-auto">
                     Complete your profile <ArrowRightIcon className="size-3.5" aria-hidden />
@@ -168,7 +169,7 @@ export function DiscoverPage({ session, profile }: { session: Session; profile: 
                 <Banner tone="warning">
                   <InfoIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
                   <p>
-                    Few listings match your roles and locations from current sources. Broadening your roles or locations may surface more.{' '}
+                    Your feed has only a few recommendations. Broadening your preferences may surface more.{' '}
                     <a href={href('profile')} className="font-medium underline underline-offset-2">Edit preferences</a>
                   </p>
                 </Banner>
@@ -180,7 +181,7 @@ export function DiscoverPage({ session, profile }: { session: Session; profile: 
                   title="No matches yet"
                   action={<a href={href('profile')} className="text-sm font-medium text-cobalt-text underline-offset-4 hover:underline">Adjust your preferences</a>}
                 >
-                  None of the {plural(data.catalogueSize, 'listing')} match your roles and locations right now.
+                  No recommendations were found for your preferences in the current feed.
                 </EmptyState>
               ) : (
                 <>
@@ -189,15 +190,15 @@ export function DiscoverPage({ session, profile }: { session: Session; profile: 
                       <SearchBar
                         value={filters.query}
                         onChange={(value) => set('query', value)}
-                        label="Search by title or company"
-                        placeholder="Search title or company"
+                        label="Search the feed by title, company or location"
+                        placeholder="Search title, company or location"
                         className="flex-1"
                       />
-                      <SortControl value={filters.sort} onChange={(value) => set('sort', value)} />
+                      <SortControl value={filters.sort} personalized={personalized} onChange={(value) => set('sort', value)} />
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <ToggleChip pressed={filters.internshipsOnly} onChange={(value) => set('internshipsOnly', value)}>Internships only</ToggleChip>
-                      <ToggleChip pressed={filters.remoteOnly} onChange={(value) => set('remoteOnly', value)}>Remote only</ToggleChip>
+                      <ToggleChip pressed={filters.remoteOnly} onChange={(value) => set('remoteOnly', value)}>Mentions remote</ToggleChip>
                       <SelectField
                         label="Company"
                         value={company}
@@ -206,11 +207,15 @@ export function DiscoverPage({ session, profile }: { session: Session; profile: 
                         options={[{ value: '', label: 'All companies' }, ...companies.map(([name, count]) => ({ value: name, label: `${name} (${count})` }))]}
                       />
                     </div>
+                    <p className="text-xs text-muted-foreground">
+                      Search and filters apply only to this feed, not the full catalogue.
+                      {filters.remoteOnly && ' The remote filter checks title and location text, not where you can work from.'}
+                    </p>
                   </div>
 
                   <div className="flex min-h-8 items-center justify-between gap-3">
                     <p className="text-sm text-muted-foreground tabular-nums" aria-live="polite">
-                      {filtering ? `Showing ${visible.length} of ${items.length}` : plural(items.length, personalized ? 'match' : 'listing', personalized ? 'matches' : 'listings')}
+                      {filtering ? `Showing ${visible.length} of ${plural(items.length, personalized ? 'recommendation' : 'recent listing')}` : `Showing ${plural(items.length, personalized ? 'recommendation' : 'recent listing')}`}
                     </p>
                     {filtering && (
                       <Button variant="ghost" size="sm" onClick={clearFilters}>
@@ -222,7 +227,7 @@ export function DiscoverPage({ session, profile }: { session: Session; profile: 
                   {visible.length === 0 ? (
                     <EmptyState
                       icon={<SearchIcon />}
-                      title="Nothing matches these filters"
+                      title="Nothing in this feed matches these filters"
                       action={
                         <Button variant="outline" size="sm" onClick={clearFilters}>
                           <XIcon data-icon="inline-start" aria-hidden /> Clear filters
@@ -260,12 +265,12 @@ export function DiscoverPage({ session, profile }: { session: Session; profile: 
           <UpcomingDeadlines state={deadlines} />
         </RailSection>
         <RailSection title="Eligibility" collapsible={!wide}>
-          {data ? <EligibilityPanel total={items.length} /> : <RailPlaceholder failed={recommendations.status === 'error'} />}
+          {data ? <EligibilityPanel /> : <RailPlaceholder failed={recommendations.status === 'error'} />}
         </RailSection>
         <RailSection title="Funding radar" collapsible={!wide}>
           <FundingRail />
         </RailSection>
-        <RailSection title={personalized ? 'Radar · your matches' : 'Radar · listings'} collapsible={!wide}>
+        <RailSection title={personalized ? 'Radar · recommendations' : 'Radar · listings'} collapsible={!wide}>
           {data ? <RadarComposition items={items} /> : <RailPlaceholder failed={recommendations.status === 'error'} />}
         </RailSection>
         <RailSection title="Recently discovered" collapsible={!wide}>

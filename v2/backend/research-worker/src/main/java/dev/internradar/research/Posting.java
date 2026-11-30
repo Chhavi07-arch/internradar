@@ -1,6 +1,7 @@
 package dev.internradar.research;
 
 import java.time.Instant;
+import java.time.LocalDate;
 
 /**
  * One open role from a company board. The URL is supplied by the board, never fetched. Description
@@ -8,4 +9,10 @@ import java.time.Instant;
  */
 public record Posting(String externalId, String title, String location, String canonicalUrl,
                       String description, Instant postedAt, Instant closesAt,
-                      boolean internshipHint, boolean remote) {}
+                      boolean internshipHint, boolean remote, LocalDate closesOn, boolean deadlineReported) {
+    public Posting(String externalId, String title, String location, String canonicalUrl,
+                   String description, Instant postedAt, Instant closesAt, boolean internshipHint, boolean remote) {
+        this(externalId, title, location, canonicalUrl, description, postedAt, closesAt,
+                internshipHint, remote, null, closesAt != null);
+    }
+}

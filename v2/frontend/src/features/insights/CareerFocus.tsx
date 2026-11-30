@@ -34,7 +34,8 @@ export function CareerFocus({ profile }: { profile: Profile }) {
     <dl className="grid gap-4">
       <Field label="Target roles"><Chips values={profile.roles} tone="cobalt" /></Field>
       <Field label="Preferred locations"><Chips values={profile.locations} tone="neutral" /></Field>
-      <Field label="Remote listings">{profile.remote ? 'Included' : 'Not included'}</Field>
+      <Field label="Listing type">{profile.employmentPreference === 'internships' ? 'Internships only' : 'All listing types'}</Field>
+      <Field label="Remote preference">{profile.remote ? 'Include remote listings that appear open to India' : 'No remote preference'}</Field>
     </dl>
   );
 }

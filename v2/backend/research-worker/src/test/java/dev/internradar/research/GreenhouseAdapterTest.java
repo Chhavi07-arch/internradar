@@ -76,8 +76,10 @@ class GreenhouseAdapterTest {
         assertEquals(Instant.parse("2026-12-15T13:00:00Z"), postings.get(0).closesAt());
         assertTrue(postings.get(0).internshipHint());
         assertFalse(postings.get(0).remote());
-        assertEquals(Instant.parse("2026-12-31T23:59:59Z"), postings.get(1).closesAt());
+        assertEquals(Instant.parse("2026-12-31T18:30:00Z"), postings.get(1).closesAt());
+        assertEquals(java.time.LocalDate.parse("2026-12-31"), postings.get(1).closesOn());
         assertNull(postings.get(2).closesAt());
+        assertTrue(postings.get(2).deadlineReported());
         assertThrows(InvalidSnapshotException.class, () -> parse("""
                 {"jobs":[{"id":1,"title":"Role","absolute_url":"https://example.com/1","application_deadline":"soon"}]}
                 """));

@@ -88,8 +88,8 @@ export function TagInput({
 }: Props) {
   const [focused, setFocused] = useState(false);
   const [open, setOpen] = useState(false);
-  const [results, setResults] = useState<Suggestion[]>([]);
-  const [active, setActive] = useState(-1);
+  const [results, setResults] = useState<{ field: TagField; query: string; suggestions: Suggestion[] } | null>(null);
+  const [active, setActive] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
   const statusId = useId();
   const listboxId = useId();
@@ -98,10 +98,21 @@ export function TagInput({
   const query = draft.trim();
   const typingRemote = isRemoteEntry(field, query);
 
-  // Hide suggestions already added (alias aware) so every option is actionable.
-  const options = useMemo(() => results.filter((option) => !findDuplicate(field, values, option.value)).slice(0, 8), [results, values, field]);
-  const expanded = open && focused && options.length > 0 && !typingRemote;
-  const activeOption = expanded && active >= 0 && active < options.length ? active : -1;
+  // Only the current query can supply keyboard targets. Keep the active option by value,
+  // not index, so adding/removing an entry cannot silently move the highlight to another item.
+  const options = useMemo(
+    () => results?.field === field && results.query === query
+      ? results.suggestions.filter((option) => !findDuplicate(field, values, option.value)).slice(0, 8)
+      : [],
+    [results, values, field, query],
+  );
+  const expanded = open && focused && !disabled && !full && !typingRemote && options.length > 0;
+  const activeOption = expanded && active !== null ? options.findIndex((option) => option.value === active) : -1;
+  const activeId = activeOption >= 0 ? `${listboxId}-${activeOption}` : undefined;
+
+  useEffect(() => {
+    if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: 'nearest' });
+  }, [activeId, active]);
 
   useEffect(() => {
     if (!focused || disabled || full || typingRemote) return;
@@ -111,12 +122,11 @@ export function TagInput({
       getJson<Suggestions>(`/api/suggestions?${params}`, controller.signal).then(
         (data) => {
           if (controller.signal.aborted) return;
-          setResults(Array.isArray(data.suggestions) ? data.suggestions : []);
-          setActive(-1);
+          setResults({ field, query, suggestions: Array.isArray(data.suggestions) ? data.suggestions : [] });
         },
         () => {
           // Suggestions are a convenience; typing still works without them.
-          if (!controller.signal.aborted) setResults([]);
+          if (!controller.signal.aborted) setResults(null);
         },
       );
     }, 150);
@@ -143,24 +153,19 @@ export function TagInput({
     onChange([...values, entry]);
     onDraftChange('');
     setNotice(null);
-    setActive(-1);
+    setActive(null);
     return true;
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.nativeEvent.isComposing) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      if (options.length === 0) return;
+      if (!focused || disabled || full || typingRemote || options.length === 0) return;
       event.preventDefault();
-      if (!expanded) {
-        setOpen(true);
-        setActive(event.key === 'ArrowDown' ? 0 : options.length - 1);
-        return;
-      }
+      setOpen(true);
       const step = event.key === 'ArrowDown' ? 1 : -1;
-      setActive((current) => {
-        const from = current < 0 ? (step === 1 ? -1 : options.length) : current;
-        return (from + step + options.length) % options.length;
-      });
+      const from = activeOption < 0 ? (step === 1 ? -1 : options.length) : activeOption;
+      setActive(options[(from + step + options.length) % options.length].value);
     } else if (event.key === 'Enter') {
       event.preventDefault();
       if (activeOption >= 0) add(options[activeOption].value);
@@ -169,7 +174,7 @@ export function TagInput({
       if (expanded) {
         event.preventDefault();
         setOpen(false);
-        setActive(-1);
+        setActive(null);
       }
     } else if (event.key === 'Backspace' && draft === '' && values.length > 0) {
       event.preventDefault();
@@ -185,6 +190,7 @@ export function TagInput({
     onChange(addEntries(values, (draft + text).split(/\r?\n/), field));
     onDraftChange('');
     setNotice(null);
+    setActive(null);
   }
 
   const noticeVisible = typingRemote || notice !== null;
@@ -232,14 +238,16 @@ export function TagInput({
               aria-autocomplete="list"
               aria-expanded={expanded}
               aria-controls={listboxId}
-              aria-activedescendant={activeOption >= 0 ? `${listboxId}-${activeOption}` : undefined}
+              aria-activedescendant={activeId}
               autoComplete="off"
               value={draft}
               disabled={disabled || full}
               maxLength={MAX_ENTRY_LENGTH}
               onChange={(event) => {
+                if (event.target.value.trim() !== query) setResults(null);
                 onDraftChange(event.target.value);
                 setNotice(null);
+                setActive(null);
                 setOpen(true);
               }}
               onKeyDown={onKeyDown}
@@ -251,7 +259,7 @@ export function TagInput({
               onBlur={() => {
                 setFocused(false);
                 setOpen(false);
-                setActive(-1);
+                setActive(null);
                 // Keep anything typed but not confirmed, as before; duplicates and "remote" stay as a draft.
                 add(draft, { quiet: true });
               }}
@@ -277,7 +285,7 @@ export function TagInput({
                 aria-selected={index === activeOption}
                 // Keep focus in the input so the click doesn't trigger the blur commit first.
                 onMouseDown={(event) => event.preventDefault()}
-                onMouseEnter={() => setActive(index)}
+                onMouseEnter={() => setActive(option.value)}
                 onClick={() => add(option.value)}
                 className={cn(
                   'flex cursor-pointer items-center justify-between gap-3 rounded-md px-2.5 py-2 text-sm text-foreground',
@@ -314,8 +322,8 @@ export function TagInput({
         {typingRemote || notice?.kind === 'remote' ? (
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-warning-soft-foreground">
             {remoteIncluded
-              ? 'Remote internships are already included with the checkbox below, so there’s no need to add “remote” as a location.'
-              : 'Remote isn’t a location here. Use “Include remote internships” below instead.'}
+              ? 'The remote preference is already on. You don’t need to add “remote” as a location.'
+              : 'Remote isn’t a location here. Use “Include remote listings” below instead.'}
             {!remoteIncluded && onIncludeRemote && (
               <button
                 type="button"

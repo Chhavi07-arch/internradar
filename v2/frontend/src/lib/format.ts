@@ -27,6 +27,11 @@ export function timestamp(iso: string | null | undefined) {
   return Number.isNaN(time) ? 0 : time;
 }
 
+/** A missing date is unknown, not evidence that a listing has closed. */
+export function hasDeadlinePassed(item: Pick<Item, 'closesAt'>, now = Date.now()) {
+  return !!item.closesAt && Date.parse(item.closesAt) <= now;
+}
+
 /** Posting date when the source gives one, otherwise when InternRadar first saw it. */
 export function referenceTime(item: Item) {
   return timestamp(item.postedAt) || timestamp(item.firstSeenAt);
@@ -38,8 +43,8 @@ export function isSafeUrl(url: unknown): url is string {
 
 const REMOTE = /\b(remote|wfh)\b|work\s+from\s+home/i;
 
-/** Only literal text counts: the sources publish no structured work-mode field. */
-export function isRemote(item: Pick<Item, 'title' | 'location'>) {
+export function isRemote(item: Pick<Item, 'title' | 'location' | 'remoteRegion'>) {
+  if (item.remoteRegion) return item.remoteRegion !== 'not_remote';
   return REMOTE.test(item.location ?? '') || REMOTE.test(item.title);
 }
 
@@ -62,7 +67,7 @@ export function displayReasons(item: Item, preferredLocations: string[] = []): R
     const key = label.toLowerCase();
     if (!label || seen.has(key)) continue;
     seen.add(key);
-    if (key === 'internship') continue;
+    if (key === 'internship' || key === 'remote-friendly') continue;
     if (AGE_REASON.test(label)) continue;
     if (preferred.has(key) || (location && location.includes(key))) continue;
     result.push({ label, kind: /^matches\s/i.test(label) ? 'match' : 'neutral' });

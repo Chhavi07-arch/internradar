@@ -31,7 +31,7 @@ class RecommendationController {
     // Description is untrusted HTML: it is read only for matching and never returned.
     private static final String LISTING_COLUMNS = """
             l.id, l.title, c.name AS company, l.location, l.canonical_url AS url, l.posted_at, l.first_seen_at,
-            l.closes_at, (l.active AND (l.closes_at IS NULL OR l.closes_at > now())) AS is_open,
+            l.internship_hint, l.remote_hint, l.closes_on, l.closes_at, (l.active AND (l.closes_at IS NULL OR l.closes_at > now())) AS is_open,
             left(l.description, 4000) AS description
             """;
     // Only listings with an http(s) URL are shown or saved, so a stored URL can never become a script link.
@@ -68,6 +68,73 @@ class RecommendationController {
         return new Recommendations(preferences != null, catalogueSize,
                 ranked.stream().map(r -> item(r, saved.contains(r.listing().id()), sources)).toList());
     }
+
+    @GetMapping("/listings/{listingId}/evidence")
+    List<Evidence> evidence(@AuthenticationPrincipal OidcUser user, @PathVariable UUID listingId) {
+        accounts.account(user);
+        return jdbc.sql("""
+                SELECT kind, board_slug, external_id, source_url, last_seen_at, observed_active
+                FROM catalogue.listing_evidence WHERE listing_id = :id
+                ORDER BY last_seen_at DESC, kind, board_slug, external_id LIMIT 50
+                """).param("id", listingId).query((rs, row) -> new Evidence(rs.getString("kind"),
+                rs.getString("board_slug"), rs.getString("external_id"), Links.http(rs.getString("source_url")),
+                instant(rs, "last_seen_at"), rs.getBoolean("observed_active"))).list();
+    }
+
+    record Evidence(String kind, String board, String sourceId, String url, Instant lastObservedAt,
+                    boolean observedActive) {}
+
+    @GetMapping("/browse")
+    ListingPage browse(@AuthenticationPrincipal OidcUser user,
+                       @RequestParam(defaultValue = "") String q,
+                       @RequestParam(defaultValue = "") String location,
+                       @RequestParam(defaultValue = "") String source,
+                       @RequestParam(defaultValue = "false") boolean internships,
+                       @RequestParam(defaultValue = "0") int page) {
+        return listingPage(user, q, location, source, internships, page, false);
+    }
+
+    @GetMapping("/saves/page")
+    ListingPage savedPage(@AuthenticationPrincipal OidcUser user,
+                          @RequestParam(defaultValue = "") String q,
+                          @RequestParam(defaultValue = "false") boolean internships,
+                          @RequestParam(defaultValue = "0") int page) {
+        return listingPage(user, q, "", "", internships, page, true);
+    }
+
+    private ListingPage listingPage(OidcUser user, String q, String location, String source,
+                                    boolean internships, int page, boolean savedOnly) {
+        if (q.length() > 120 || location.length() > 80 || source.length() > 40 || page < 0 || page > 10000
+                || (q + location + source).indexOf(0) >= 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        UUID account = accounts.account(user);
+        String join = savedOnly ? "JOIN app.saves s ON s.listing_id = l.id AND s.account_id = :account" : "";
+        String open = savedOnly ? "true" : "l.active AND (l.closes_at IS NULL OR l.closes_at > now())";
+        String order = savedOnly ? "s.saved_at DESC" : "COALESCE(l.posted_at, l.first_seen_at) DESC";
+        var query = jdbc.sql("""
+                SELECT %s FROM catalogue.listings l JOIN catalogue.companies c ON c.id = l.company_id %s
+                WHERE %s AND %s
+                AND (strpos(lower(l.title),lower(:q)) > 0 OR strpos(lower(c.name),lower(:q)) > 0 OR :q = '')
+                AND (:location = '' OR strpos(lower(coalesce(l.location,'')),lower(:location)) > 0)
+                AND (:source = '' OR EXISTS (SELECT 1 FROM catalogue.listing_sources v
+                      WHERE v.listing_id = l.id AND v.kind = :source))
+                AND (NOT :internships OR l.internship_hint IS TRUE OR
+                      l.title ~* '\\m(interns?|internships?|trainees?|apprentices?|apprenticeships?)\\M')
+                ORDER BY %s, l.id LIMIT 26 OFFSET :offset
+                """.formatted(LISTING_COLUMNS, join, open, LINKABLE, order))
+                .param("q", q.strip()).param("location", location.strip()).param("source", source.strip())
+                .param("internships", internships).param("offset", page * 25);
+        if (savedOnly) query.param("account", account);
+        var rows = query.query(RecommendationController::listing).list();
+        var shown = rows.stream().limit(25).toList();
+        var ids = shown.stream().map(Recommender.Listing::id).toList();
+        var saved = savedAmong(account, ids);
+        var kinds = sourcesOf(ids);
+        var profile = preferences(accounts.profile(account));
+        var now = Instant.now();
+        return new ListingPage(shown.stream().map(l -> item(Recommender.score(l, profile, now), saved.contains(l.id()), kinds)).toList(), rows.size() > 25);
+    }
+
+    record ListingPage(List<Item> items, boolean hasMore) {}
 
     @GetMapping("/saves")
     Saves saves(@AuthenticationPrincipal OidcUser user) {
@@ -116,8 +183,10 @@ class RecommendationController {
                 unknown++;
                 continue;
             }
-            var placement = Deadlines.place(closesAt, now);
+            var placement = Deadlines.place(closesAt, ranked.listing().closesOn(), now);
             if (placement == null) continue;
+            // A withdrawn listing with a future deadline is not an upcoming opportunity.
+            if (placement.group() != Deadlines.Group.EXPIRED && !ranked.listing().active()) continue;
             if (placement.group() == Deadlines.Group.EXPIRED) expired++;
             else upcoming++;
             placed.add(Map.entry(ranked, placement));
@@ -205,14 +274,15 @@ class RecommendationController {
             return null;
         }
         return new Recommender.Preferences(profile.roles(),
-                profile.locations() == null ? List.of() : profile.locations(), profile.remote());
+                profile.locations() == null ? List.of() : profile.locations(), profile.remote(),
+                StudentController.INTERNSHIPS.equals(profile.employmentPreference()));
     }
 
     private static Recommender.Listing listing(ResultSet rs, int row) throws SQLException {
         return new Recommender.Listing(rs.getObject("id", UUID.class), rs.getString("title"), rs.getString("company"),
                 rs.getString("location"), rs.getString("url"), rs.getString("description"),
                 instant(rs, "posted_at"), instant(rs, "first_seen_at"), rs.getBoolean("is_open"),
-                instant(rs, "closes_at"));
+                instant(rs, "closes_at"), rs.getBoolean("internship_hint"), rs.getBoolean("remote_hint"), rs.getObject("closes_on", java.time.LocalDate.class));
     }
 
     static Instant instant(ResultSet rs, String column) throws SQLException {
@@ -225,24 +295,24 @@ class RecommendationController {
         return new Item(listing.id(), listing.title(), listing.company(), listing.location(), listing.url(),
                 listing.postedAt(), listing.firstSeenAt(), ranked.internship(), ranked.score(), ranked.reasons(),
                 "not_specified", saved, listing.active(), listing.closesAt(),
-                sources.getOrDefault(listing.id(), List.of()));
+                sources.getOrDefault(listing.id(), List.of()), Recommender.remoteRegion(listing), listing.closesOn());
     }
 
     record Recommendations(boolean personalized, int catalogueSize, List<Item> items) {}
     record Saves(List<Item> items) {}
     record Item(UUID id, String title, String company, String location, String url, Instant postedAt,
                 Instant firstSeenAt, boolean internship, int score, List<String> reasons, String eligibility,
-                boolean saved, boolean active, Instant closesAt, List<String> sources) {}
+                boolean saved, boolean active, Instant closesAt, List<String> sources, String remoteRegion, java.time.LocalDate closesOn) {}
     record DeadlineResponse(int upcomingCount, int unknownCount, int expiredCount, List<DeadlineItem> items) {}
     /** An {@link Item} plus its deadline group and Asia/Kolkata calendar days remaining. */
     record DeadlineItem(UUID id, String title, String company, String location, String url, Instant postedAt,
                         Instant firstSeenAt, boolean internship, int score, List<String> reasons, String eligibility,
-                        boolean saved, boolean active, Instant closesAt, List<String> sources, String group,
+                        boolean saved, boolean active, Instant closesAt, List<String> sources, java.time.LocalDate closesOn, String group,
                         int daysRemaining) {
         static DeadlineItem of(Item item, String group, int daysRemaining) {
             return new DeadlineItem(item.id(), item.title(), item.company(), item.location(), item.url(),
                     item.postedAt(), item.firstSeenAt(), item.internship(), item.score(), item.reasons(),
-                    item.eligibility(), item.saved(), item.active(), item.closesAt(), item.sources(), group,
+                    item.eligibility(), item.saved(), item.active(), item.closesAt(), item.sources(), item.closesOn(), group,
                     daysRemaining);
         }
     }

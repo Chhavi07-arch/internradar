@@ -88,6 +88,7 @@ public class ResearchDispatcher {
                 UPDATE schedule.tasks t
                 SET state = CASE WHEN t.attempt < :maxAttempts THEN 'pending' ELSE 'failed' END,
                     attempt = LEAST(t.attempt + 1, :maxAttempts),
+                    completed_at = CASE WHEN t.attempt >= :maxAttempts THEN clock_timestamp() ELSE NULL END,
                     claim_token = NULL, lease_until = NULL, next_run_at = now(), error_code = :errorCode
                 FROM expired WHERE t.id = expired.id
                 RETURNING t.id, t.source_id, t.window_start, t.attempt, t.next_run_at, t.state

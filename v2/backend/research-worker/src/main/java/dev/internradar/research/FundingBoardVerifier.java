@@ -48,7 +48,9 @@ class FundingBoardVerifier {
     record BoardMatch(String kind, String slug, int jobs, int indiaJobs) {}
 
     /** A finished check; candidates the budget did not reach have no outcome and stay due. */
-    record Outcome(Candidate candidate, Optional<BoardMatch> match) {}
+    record Outcome(Candidate candidate, Optional<BoardMatch> match, boolean incomplete) {}
+
+    record Probe(Optional<BoardMatch> match, boolean incomplete) {}
 
     record Plan(List<Outcome> outcomes, List<String> alreadyLinked) {
         static final Plan EMPTY = new Plan(List.of(), List.of());
@@ -90,17 +92,18 @@ class FundingBoardVerifier {
         }
         Instant deadline = Instant.now().plus(budget);
         var pool = Executors.newFixedThreadPool(CONCURRENCY, Thread.ofVirtual().name("funding-board-", 0).factory());
-        var futures = new LinkedHashMap<Candidate, Future<Optional<BoardMatch>>>();
+        var futures = new LinkedHashMap<Candidate, Future<Probe>>();
         try {
             for (var candidate : batch) {
-                futures.put(candidate, pool.submit(() -> finder.find(candidate.company(), deadline)));
+                futures.put(candidate, pool.submit(() -> finder.probe(candidate.company(), deadline)));
             }
             var outcomes = new ArrayList<Outcome>();
             Instant waitUntil = deadline.plus(REQUEST_TIMEOUT).plusSeconds(1);
             for (var entry : futures.entrySet()) {
                 long wait = Math.max(0, Duration.between(Instant.now(), waitUntil).toNanos());
                 try {
-                    outcomes.add(new Outcome(entry.getKey(), entry.getValue().get(wait, TimeUnit.NANOSECONDS)));
+                    var probe = entry.getValue().get(wait, TimeUnit.NANOSECONDS);
+                    outcomes.add(new Outcome(entry.getKey(), probe.match(), probe.incomplete()));
                 } catch (TimeoutException | ExecutionException unfinished) {
                     log.debug("Board check for {} did not finish", entry.getKey().company(), unfinished);
                 }
@@ -147,7 +150,7 @@ class FundingBoardVerifier {
         Map<String, UUID> companies = null;
         for (var outcome : plan.outcomes()) {
             if (outcome.match().isEmpty()) {
-                markChecked(outcome.candidate().companyNorm());
+                markChecked(outcome.candidate().companyNorm(), outcome.incomplete() ? "check_failed" : "no_board_found");
                 continue;
             }
             if (companies == null) {
@@ -157,11 +160,13 @@ class FundingBoardVerifier {
         }
     }
 
-    private void markChecked(String norm) {
+    private void markChecked(String norm) { markChecked(norm, null); }
+
+    private void markChecked(String norm, String status) {
         jdbc.sql("""
-                UPDATE catalogue.funding_events SET board_checked_at = now()
+                UPDATE catalogue.funding_events SET board_checked_at = now(), board_check_status = :status
                 WHERE company_norm = :norm AND board_slug IS NULL
-                """).param("norm", norm).update();
+                """).param("norm", norm).param("status", status).update();
     }
 
     private void link(Candidate candidate, BoardMatch match, Map<String, UUID> companies) {
@@ -194,7 +199,7 @@ class FundingBoardVerifier {
                         row.getObject("company_id", UUID.class))).single();
         jdbc.sql("""
                 UPDATE catalogue.funding_events SET board_kind = :kind, board_slug = :slug, company_id = :company,
-                    source_id = :source, board_checked_at = now()
+                    source_id = :source, board_checked_at = now(), board_check_status = 'board_verified'
                 WHERE company_norm = :norm AND board_slug IS NULL
                 """).param("kind", match.kind()).param("slug", match.slug())
                 .param("company", source.company() != null ? source.company() : company)
@@ -236,39 +241,50 @@ class FundingBoardVerifier {
 
         /** Throws {@link BudgetExhausted} when the deadline passes before every guess was tried. */
         Optional<BoardMatch> find(String company, Instant deadline) throws InterruptedIOException, BudgetExhausted {
+            return probe(company, deadline).match();
+        }
+
+        Probe probe(String company, Instant deadline) throws InterruptedIOException, BudgetExhausted {
+            boolean incomplete = false;
             for (String slug : Names.slugCandidates(company)) {
                 for (String kind : ORDER) {
-                    var match = check(company, kind, slug, deadline);
-                    if (match.isPresent()) {
-                        return match;
-                    }
+                    var result = inspect(company, kind, slug, deadline);
+                    if (result.match().isPresent()) return result;
+                    incomplete |= result.incomplete();
                 }
             }
-            return Optional.empty();
+            return new Probe(Optional.empty(), incomplete);
         }
 
         Optional<BoardMatch> check(String company, String kind, String slug, Instant deadline)
+                throws InterruptedIOException, BudgetExhausted {
+            return inspect(company, kind, slug, deadline).match();
+        }
+
+        private Probe inspect(String company, String kind, String slug, Instant deadline)
                 throws InterruptedIOException, BudgetExhausted {
             try {
                 ensureTime(deadline);
                 var postings = adapters.get(kind).fetch(new SourceRef(null, kind, slug, null));
                 int india = (int) postings.stream().filter(Names::openToIndia).count();
                 if (postings.isEmpty() || india == 0) {
-                    return Optional.empty();
+                    return new Probe(Optional.empty(), false);
                 }
                 ensureTime(deadline);
                 var title = pageTitle(http.get(pageUrl(kind, slug), "text/html", MAX_PAGE_BYTES));
                 if (title.isEmpty() || !Names.coreName(title.get()).equals(Names.coreName(company))) {
-                    return Optional.empty();
+                    return new Probe(Optional.empty(), false);
                 }
-                return Optional.of(new BoardMatch(kind, slug, postings.size(), india));
+                return new Probe(Optional.of(new BoardMatch(kind, slug, postings.size(), india)), false);
             } catch (InterruptedIOException e) {
                 if (Thread.currentThread().isInterrupted()) {
                     throw e;
                 }
-                return Optional.empty();
+                return new Probe(Optional.empty(), true);
+            } catch (HttpStatusException e) {
+                return new Probe(Optional.empty(), e.statusCode() != 404 && e.statusCode() != 410);
             } catch (IOException | IllegalArgumentException notThisBoard) {
-                return Optional.empty();
+                return new Probe(Optional.empty(), true);
             }
         }
 

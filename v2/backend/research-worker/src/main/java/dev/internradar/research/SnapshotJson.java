@@ -4,7 +4,7 @@ import java.net.URI;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 
 import tools.jackson.core.JacksonException;
@@ -91,17 +91,20 @@ final class SnapshotJson {
         }
     }
 
-    /** An ISO timestamp, or an ISO date meaning the end of that day in UTC. */
-    Instant optionalDeadline(JsonNode parent, String field, int index) throws InvalidSnapshotException {
+    record Deadline(Instant cutoff, LocalDate date) {}
+
+    /** Preserve date precision; use the end of the India calendar day only as an internal cutoff. */
+    Deadline optionalDeadline(JsonNode parent, String field, int index) throws InvalidSnapshotException {
         var value = optionalText(parent, field, index);
         if (value == null || value.isBlank()) {
             return null;
         }
         try {
-            return OffsetDateTime.parse(value).toInstant();
+            return new Deadline(OffsetDateTime.parse(value).toInstant(), null);
         } catch (DateTimeParseException notTimestamp) {
             try {
-                return LocalDate.parse(value).plusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC).minusSeconds(1);
+                var date = LocalDate.parse(value);
+                return new Deadline(date.plusDays(1).atStartOfDay(ZoneId.of("Asia/Kolkata")).toInstant(), date);
             } catch (DateTimeParseException e) {
                 throw invalidJob(index, field);
             }

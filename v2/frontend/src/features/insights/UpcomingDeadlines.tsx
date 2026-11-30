@@ -2,7 +2,7 @@ import { ArrowRightIcon } from 'lucide-react';
 
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Deadlines, LoadState } from '@/lib/api';
-import { deadlineDate } from '@/lib/format';
+import { deadlineDate, hasDeadlinePassed } from '@/lib/format';
 import { href } from '@/lib/router';
 import { CompanyMonogram } from '../discover/OpportunityCard';
 import { DaysBadge } from '../deadlines/DaysBadge';
@@ -26,11 +26,11 @@ export function UpcomingDeadlines({ state }: { state: LoadState<Deadlines> }) {
   }
   if (state.status === 'error') return <p className="text-sm text-muted-foreground">Deadlines couldn’t be loaded right now.</p>;
 
-  const upcoming = state.data.items.filter((item) => item.group !== 'expired').slice(0, 3);
+  const upcoming = state.data.items.filter((item) => item.group !== 'expired' && !hasDeadlinePassed(item) && item.active).slice(0, 3);
   if (upcoming.length === 0) {
     return (
       <div className="grid gap-3">
-        <p className="text-sm text-pretty text-muted-foreground">No published deadlines in your matches. Most job boards don’t publish one, so check each posting.</p>
+        <p className="text-sm text-pretty text-muted-foreground">No upcoming published deadlines for active listings in your deadline view. Check original postings for dates we don’t have.</p>
         <AllLink label="Open Deadlines" />
       </div>
     );
@@ -45,14 +45,14 @@ export function UpcomingDeadlines({ state }: { state: LoadState<Deadlines> }) {
               <span className="truncate text-sm text-foreground">{item.title}</span>
               <span className="truncate text-xs text-muted-foreground">
                 {item.company}
-                {item.closesAt && <> · {deadlineDate(item.closesAt)}</>}
+                {item.closesAt && <> · {deadlineDate(item.closesOn ?? item.closesAt)}</>}
               </span>
             </span>
             <DaysBadge item={item} className="h-5 px-1.5 text-[11px]" />
           </li>
         ))}
       </ul>
-      <AllLink label={state.data.upcomingCount > upcoming.length ? `All ${state.data.upcomingCount} deadlines` : 'Open Deadlines'} />
+      <AllLink label={'Open Deadlines'} />
     </div>
   );
 }

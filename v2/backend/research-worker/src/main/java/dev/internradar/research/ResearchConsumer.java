@@ -115,7 +115,7 @@ class ResearchConsumer {
     private Claim claim(ResearchFetchRequested request, UUID sourceId, UUID token) {
         return jdbc.sql("""
                 UPDATE schedule.tasks t
-                SET state = 'running', claim_token = :token,
+                SET state = 'running', claim_token = :token, last_attempt_at = clock_timestamp(),
                     lease_until = now() + CASE WHEN s.kind = 'funding_boards' THEN interval '3 minutes'
                                                ELSE interval '2 minutes' END
                 FROM catalogue.sources s
@@ -147,8 +147,10 @@ class ResearchConsumer {
                 WHERE id = :source AND (last_successful_window IS NULL OR last_successful_window < :window)
                 """).param("source", claim.source()).param("window", claim.window()).update() == 1;
         result.apply(newer);
+        if (newer) jdbc.sql("UPDATE catalogue.sources SET last_successful_at = clock_timestamp() WHERE id = :id")
+                .param("id", claim.source()).update();
         jdbc.sql("""
-                UPDATE schedule.tasks SET state = 'succeeded', claim_token = null, lease_until = null, error_code = null
+                UPDATE schedule.tasks SET state = 'succeeded', completed_at = clock_timestamp(), claim_token = null, lease_until = null, error_code = null
                 WHERE id = :id
                 """).param("id", request.taskId()).update();
     }
@@ -172,21 +174,25 @@ class ResearchConsumer {
     private void upsert(Claim claim, Posting posting) {
         UUID existing = jdbc.sql("SELECT listing_id FROM catalogue.sightings WHERE source_id = :source AND external_id = :external")
                 .param("source", claim.source()).param("external", posting.externalId()).query(UUID.class).optional().orElse(null);
-        // A deadline is only ever added or moved, never cleared by a snapshot that omits it.
+        // Only a successful snapshot with explicit deadline evidence can replace the known deadline.
         UUID listing = jdbc.sql(existing == null ? """
-                INSERT INTO catalogue.listings (company_id, canonical_url, title, location, description, posted_at, closes_at)
-                VALUES (:company, :url, :title, :location, :description, :posted, :closes)
+                INSERT INTO catalogue.listings (company_id, canonical_url, title, location, description, posted_at, closes_at, internship_hint, remote_hint, closes_on)
+                VALUES (:company, :url, :title, :location, :description, :posted, :closes, :intern, :remote, :closesOn)
                 ON CONFLICT (canonical_url) DO UPDATE SET last_seen_at = now(), active = true,
-                    closes_at = COALESCE(excluded.closes_at, listings.closes_at)
+                    closes_at = CASE WHEN excluded.closes_at IS NOT NULL THEN excluded.closes_at ELSE listings.closes_at END,
+                    closes_on = CASE WHEN excluded.closes_at IS NOT NULL THEN excluded.closes_on ELSE listings.closes_on END
                 RETURNING id
                 """ : """
                 UPDATE catalogue.listings SET title = :title, location = :location, description = :description,
-                    posted_at = COALESCE(:posted, posted_at), closes_at = COALESCE(:closes, closes_at),
-                    last_seen_at = now(), active = true
+                    posted_at = COALESCE(:posted, posted_at), closes_at = CASE WHEN :deadlineReported THEN :closes ELSE closes_at END,
+                    closes_on = CASE WHEN :deadlineReported THEN :closesOn ELSE closes_on END,
+                    internship_hint = :intern, remote_hint = :remote, last_seen_at = now(), active = true
                 WHERE id = :id RETURNING id
                 """).param("company", claim.company()).param("url", posting.canonicalUrl()).param("id", existing)
                 .param("title", posting.title()).param("location", posting.location()).param("description", posting.description())
+                .param("intern", posting.internshipHint()).param("remote", posting.remote())
                 .param("posted", posting.postedAt() == null ? null : posting.postedAt().atOffset(ZoneOffset.UTC))
+                .param("closesOn", posting.closesOn()).param("deadlineReported", posting.deadlineReported())
                 .param("closes", posting.closesAt() == null ? null : posting.closesAt().atOffset(ZoneOffset.UTC))
                 .query(UUID.class).single();
         jdbc.sql("""
@@ -211,6 +217,7 @@ class ResearchConsumer {
         int attempt = request.attempt() + (retry ? 1 : 0);
         jdbc.sql("""
                 UPDATE schedule.tasks SET state = :state, claim_token = null, lease_until = null,
+                    completed_at = CASE WHEN :state = 'failed' THEN clock_timestamp() ELSE NULL END,
                     next_run_at = now() + :delay * interval '1 second', error_code = :error, attempt = :attempt WHERE id = :id
                 """).param("id", request.taskId()).param("state", retry ? "pending" : "failed")
                 .param("delay", delay).param("error", errorCode).param("attempt", attempt).update();

@@ -8,10 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -50,6 +48,18 @@ class FundingRecorderTest {
                 item("https://e/2", "Botsync raises $11 Mn in Series B", 0)), NOW);
         assertEquals(2, created);
         assertEquals(2, store.events.size());
+    }
+
+    @Test
+    void nearbyReportsWithConflictingRoundAmountOrInvestorStaySeparate() {
+        var store = new MemoryStore();
+        FundingRecorder.record(store, Map.of(), ENTRACKR, List.of(
+                item("https://e/seed", "Acme raises $5 Mn in Seed round led by Alpha Capital", 3),
+                item("https://e/series", "Acme raises $5 Mn in Series A led by Alpha Capital", 2),
+                item("https://e/amount", "Acme raises $8 Mn in Seed round led by Alpha Capital", 1),
+                item("https://e/lead", "Acme raises $5 Mn in Seed round led by Beta Capital", 0)), NOW);
+        assertEquals(4, store.events.size());
+        assertEquals(4, store.mentions.size());
     }
 
     @Test
@@ -104,11 +114,12 @@ class FundingRecorderTest {
             return mentions.stream().anyMatch(m -> m.url().equals(articleUrl));
         }
 
-        @Override public Optional<Event> findEvent(String companyNorm, Instant publishedAt, Duration window) {
+        @Override public List<Event> findEvents(String companyNorm, Instant publishedAt, Duration window) {
             return events.stream().filter(e -> e.companyNorm().equals(companyNorm)
                             && !e.publishedAt().isBefore(publishedAt.minus(window))
                             && !e.publishedAt().isAfter(publishedAt.plus(window)))
-                    .min(Comparator.comparing(e -> Duration.between(e.publishedAt(), publishedAt).abs()));
+                    .filter(e -> mentions.stream().anyMatch(m -> m.event().equals(e.id())
+                            && m.url().equals(e.articleUrl()) && m.publishedAt() != null)).toList();
         }
 
         @Override public UUID insertEvent(Event event) {

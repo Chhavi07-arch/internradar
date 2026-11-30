@@ -69,6 +69,28 @@ class StudentProfileIntegrationTest {
                 .andExpect(jsonPath("$.locations[1]").value("Delhi NCR"));
     }
 
+    @Test
+    void employmentPreferenceRoundTripsAndRejectsUnknownValues() throws Exception {
+        var student = browser("employment-student-" + java.util.UUID.randomUUID());
+        mvc.perform(put("/api/profile").session(student.session()).header(student.header(), student.token())
+                .contentType("application/json").content("""
+                        {"roles":["AI Researcher","Internship"],"locations":[],"remote":false,"employmentPreference":"full-time"}
+                        """)).andExpect(status().isBadRequest());
+        mvc.perform(put("/api/profile").session(student.session()).header(student.header(), student.token())
+                .contentType("application/json").content("""
+                        {"roles":["AI Researcher","Internship"],"locations":[],"remote":false,"employmentPreference":"any"}
+                        """)).andExpect(status().isOk()).andExpect(jsonPath("$.employmentPreference").value("any"));
+        mvc.perform(get("/api/profile").session(student.session()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.employmentPreference").value("any"))
+                .andExpect(jsonPath("$.roles[1]").value("Internship"));
+        mvc.perform(put("/api/profile").session(student.session()).header(student.header(), student.token())
+                .contentType("application/json").content("""
+                        {"roles":["AI Researcher"],"locations":[],"remote":false,"employmentPreference":"internships"}
+                        """)).andExpect(status().isOk()).andExpect(jsonPath("$.employmentPreference").value("internships"));
+        mvc.perform(get("/api/profile").session(student.session()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.employmentPreference").value("internships"));
+    }
+
     private Browser browser(String subject) throws Exception {
         var result = mvc.perform(get("/api/csrf").with(oidcLogin().idToken(token -> token.subject(subject)
                 .issuer("https://accounts.google.com").claim("email", "shared@example.test")

@@ -21,7 +21,9 @@ import tools.jackson.databind.json.JsonMapper;
 @RestController
 @RequestMapping("/api")
 class StudentController {
-    private static final Profile SKIPPED = new Profile("skipped", List.of(), List.of(), false, null);
+    static final String INTERNSHIPS = "internships";
+    static final String ANY_EMPLOYMENT = "any";
+    private static final Profile SKIPPED = new Profile("skipped", List.of(), List.of(), false, null, ANY_EMPLOYMENT);
     private final JdbcClient jdbc;
     private final JsonMapper json = JsonMapper.builder().build();
     private final ObjectProvider<ClientRegistrationRepository> registrations;
@@ -57,10 +59,12 @@ class StudentController {
         var roles = cleanRoles(preferences.roles());
         var locations = cleanLocations(preferences.locations());
         var year = preferences.graduationYear();
-        if (roles.isEmpty() || (year != null && (year < 2000 || year > 2100))) {
+        var employment = preferences.employmentPreference();
+        if (roles.isEmpty() || (year != null && (year < 2000 || year > 2100))
+                || (employment != null && !INTERNSHIPS.equals(employment) && !ANY_EMPLOYMENT.equals(employment))) {
             throw badPreferences();
         }
-        var profile = new Profile("completed", roles, locations, preferences.remote(), year);
+        var profile = new Profile("completed", roles, locations, preferences.remote(), year, employment);
         jdbc.sql("""
                 INSERT INTO app.profiles (account_id, document) VALUES (:id, CAST(:profile AS jsonb))
                 ON CONFLICT (account_id) DO UPDATE SET document = excluded.document, updated_at = now()
@@ -120,6 +124,17 @@ class StudentController {
     }
 
     record Session(boolean authenticated, boolean loginAvailable, String name, String email) {}
-    record Profile(String status, List<String> roles, List<String> locations, boolean remote, Integer graduationYear) {}
-    record Preferences(List<String> roles, List<String> locations, boolean remote, Integer graduationYear) {}
+    record Profile(String status, List<String> roles, List<String> locations, boolean remote, Integer graduationYear,
+                   String employmentPreference) {
+        Profile {
+            // Older JSON documents have no employment field. Infer the intent without changing their role chips.
+            if (employmentPreference == null) {
+                employmentPreference = roles != null && roles.stream().anyMatch(Recommender::isGenericInternshipRole)
+                        ? INTERNSHIPS : ANY_EMPLOYMENT;
+            }
+        }
+    }
+
+    record Preferences(List<String> roles, List<String> locations, boolean remote, Integer graduationYear,
+                       String employmentPreference) {}
 }

@@ -85,10 +85,11 @@ class RecommendationIntegrationTest {
                 }
             }
             var now = Timestamp.from(Instant.now());
-            for (String title : List.of("Quokkascript Developer Intern", "Wombatdb Engineer Intern", "Unrelated Sales Intern")) {
+            for (String title : List.of("Quokkascript Developer Intern", "Wombatdb Engineer Intern",
+                    "Unrelated Sales Intern", "Quokkascript Developer")) {
                 try (var insert = research.prepareStatement("""
-                        INSERT INTO catalogue.listings (company_id, canonical_url, title, location, posted_at)
-                        VALUES (?, ?, ?, 'Bengaluru, India', ?) RETURNING id
+                        INSERT INTO catalogue.listings (company_id, canonical_url, title, location, posted_at, closes_at)
+                        VALUES (?, ?, ?, 'Bengaluru, India', ?, now() + interval '3 days') RETURNING id
                         """)) {
                     insert.setObject(1, company);
                     insert.setString(2, "https://jobs.example.test/" + run + "/" + seeded.size());
@@ -100,20 +101,28 @@ class RecommendationIntegrationTest {
                     }
                 }
             }
-            UUID quokka = seeded.get(0), wombat = seeded.get(1), unrelated = seeded.get(2);
+            UUID quokka = seeded.get(0), wombat = seeded.get(1), unrelated = seeded.get(2), quokkaJob = seeded.get(3);
             try {
                 var first = browser("quokka-" + run);
                 var second = browser("wombat-" + run);
-                complete(first, "Quokkascript");
-                complete(second, "Wombatdb");
+                complete(first, "Quokkascript", "internships");
+                complete(second, "Wombatdb", "any");
 
                 var firstFeed = feed(first);
                 var secondFeed = feed(second);
                 assertThat(firstFeed.path("personalized").asBoolean()).isTrue();
                 assertThat(firstFeed.path("items").get(0).path("id").asString()).isEqualTo(quokka.toString());
                 assertThat(secondFeed.path("items").get(0).path("id").asString()).isEqualTo(wombat.toString());
-                assertThat(ids(firstFeed)).doesNotContain(wombat.toString(), unrelated.toString());
+                assertThat(ids(firstFeed)).doesNotContain(wombat.toString(), unrelated.toString(), quokkaJob.toString());
                 assertThat(ids(secondFeed)).doesNotContain(quokka.toString(), unrelated.toString());
+                assertThat(ids(deadlines(first))).contains(quokka.toString()).doesNotContain(quokkaJob.toString());
+                mvc.perform(put("/api/saves/" + quokkaJob).session(first.session()).header(first.header(), first.token()))
+                        .andExpect(status().isNoContent());
+                assertThat(ids(saves(first))).containsExactly(quokkaJob.toString());
+                assertThat(ids(deadlines(first))).contains(quokkaJob.toString());
+                assertThat(ids(feed(first))).doesNotContain(quokkaJob.toString());
+                mvc.perform(delete("/api/saves/" + quokkaJob).session(first.session()).header(first.header(), first.token()))
+                        .andExpect(status().isNoContent());
                 var top = firstFeed.path("items").get(0);
                 assertThat(top.path("internship").asBoolean()).isTrue();
                 assertThat(top.path("active").asBoolean()).isTrue();
@@ -127,6 +136,15 @@ class RecommendationIntegrationTest {
                 assertThat(feed(first).path("items").get(0).path("saved").asBoolean()).isTrue();
                 assertThat(ids(saves(first))).containsExactly(quokka.toString());
                 assertThat(ids(saves(second))).isEmpty();
+                assertThat(ids(read(mvc.perform(get("/api/saves/page").session(second.session()))
+                        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()))).isEmpty();
+                assertThat(ids(read(mvc.perform(get("/api/saves/page").session(first.session()))
+                        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString())))
+                        .containsExactly(quokka.toString());
+                assertThat(ids(read(mvc.perform(get("/api/browse").param("q", "Quokkascript")
+                        .param("internships", "true").session(second.session())).andExpect(status().isOk())
+                        .andReturn().getResponse().getContentAsString()))).containsExactly(quokka.toString());
+
 
                 // The second student's delete is scoped to their own account, so it is a no-op here.
                 mvc.perform(delete("/api/saves/" + quokka).session(second.session()).header(second.header(), second.token()))
@@ -156,11 +174,17 @@ class RecommendationIntegrationTest {
         }
     }
 
-    private void complete(Browser browser, String role) throws Exception {
+    private void complete(Browser browser, String role, String employment) throws Exception {
         mvc.perform(put("/api/profile").session(browser.session()).header(browser.header(), browser.token())
                 .contentType("application/json").content("""
-                        {"roles":["%s"],"locations":["Bangalore"],"remote":false,"graduationYear":2028}
-                        """.formatted(role))).andExpect(status().isOk());
+                        {"roles":["%s"],"locations":["Bangalore"],"remote":false,"graduationYear":2028,
+                         "employmentPreference":"%s"}
+                        """.formatted(role, employment))).andExpect(status().isOk());
+    }
+
+    private JsonNode deadlines(Browser browser) throws Exception {
+        return read(mvc.perform(get("/api/deadlines").session(browser.session())).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
     }
 
     private JsonNode feed(Browser browser) throws Exception {

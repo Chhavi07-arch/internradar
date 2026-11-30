@@ -56,15 +56,16 @@ class InsightsController {
                     LIMIT :limit
                 )
                 SELECT r.id, r.company, r.round, r.amount_text, r.amount_usd, r.lead_investors, r.sectors,
-                    r.published_at, r.headline, r.article_url, r.board_kind, r.board_slug, r.board_checked_at,
+                    r.published_at, r.headline, r.article_url, r.board_kind, r.board_slug, r.board_checked_at, r.board_check_status,
                     r.linked_id, c.website_url, b.kind AS known_kind, b.board_slug AS known_slug,
-                    b.last_successful_window AS known_checked_at
+                    b.last_successful_at AS known_checked_at
                 FROM recent r
                 LEFT JOIN catalogue.companies c ON c.id = r.linked_id
                 LEFT JOIN LATERAL (
-                    SELECT s.kind, s.board_slug, s.last_successful_window FROM catalogue.source_status s
+                    SELECT s.kind, s.board_slug, s.last_successful_at FROM catalogue.source_status s
                     WHERE c.name IS NOT NULL AND s.company = c.name AND s.category = 'company_board' AND s.enabled
                       AND s.kind IN ('greenhouse', 'lever', 'ashby') AND s.board_slug IS NOT NULL
+                      AND s.last_successful_at > now() - interval '1 hour'
                     ORDER BY s.kind, s.board_slug LIMIT 1
                 ) b ON true
                 ORDER BY r.published_at DESC, r.id
@@ -80,9 +81,11 @@ class InsightsController {
                             rs.getString("article_url"),
                             own ? rs.getString("board_kind") : rs.getString("known_kind"),
                             own ? ownSlug : rs.getString("known_slug"),
-                            own ? RecommendationController.instant(rs, "board_checked_at")
+                            own || rs.getString("known_slug") == null
+                                    ? RecommendationController.instant(rs, "board_checked_at")
                                     : RecommendationController.instant(rs, "known_checked_at"),
-                            rs.getObject("linked_id", UUID.class), rs.getString("website_url"));
+                            rs.getObject("linked_id", UUID.class), rs.getString("website_url"),
+                            rs.getString("board_check_status"));
                 }).list();
         if (events.isEmpty()) return new Funding(List.of());
 
@@ -106,15 +109,18 @@ class InsightsController {
         var listings = new HashMap<UUID, List<Role>>();
         if (!companies.isEmpty()) {
             jdbc.sql("""
-                    SELECT l.id, l.company_id, l.title, l.location, l.canonical_url
+                    SELECT l.id, l.company_id, l.title, l.location, l.canonical_url, l.internship_hint
                     FROM catalogue.listings l
                     WHERE l.company_id IN (:companies) AND %s
+                      AND EXISTS (SELECT 1 FROM catalogue.listing_evidence evidence
+                        WHERE evidence.listing_id = l.id AND evidence.observed_active
+                          AND evidence.last_seen_at > now() - interval '1 hour')
                     ORDER BY COALESCE(l.posted_at, l.first_seen_at) DESC, l.id
                     """.formatted(OPEN_LINKABLE_LISTING)).param("companies", companies).query(rs -> {
                         var title = rs.getString("title");
                         listings.computeIfAbsent(rs.getObject("company_id", UUID.class), ignored -> new ArrayList<>())
                                 .add(new Role(rs.getObject("id", UUID.class), title, rs.getString("location"),
-                                        rs.getString("canonical_url"), Recommender.isInternship(title)));
+                                        rs.getString("canonical_url"), rs.getBoolean("internship_hint") || Recommender.isInternship(title)));
                     });
         }
 
@@ -123,8 +129,15 @@ class InsightsController {
             return new FundingEvent(event.id(), event.company(), event.round(), event.amountText(), event.amountUsd(),
                     event.leadInvestors(), event.sectors(), event.publishedAt(), event.headline(),
                     Links.http(event.articleUrl()), mentions.getOrDefault(event.id(), List.of()),
-                    hiring(event.boardKind(), event.boardSlug(), event.checkedAt(), event.websiteUrl(), roles));
+                    checkedHiring(event, roles));
         }).toList());
+    }
+
+    private static Hiring checkedHiring(EventRow event, List<Role> roles) {
+        var tier = hiring(event.boardKind(), event.boardSlug(), event.checkedAt(), event.websiteUrl(), roles);
+        if (!"funded".equals(tier.status()) || event.boardCheckStatus() == null) return tier;
+        return new Hiring(event.boardCheckStatus(), tier.boardKind(), tier.careersUrl(), tier.openRoles(),
+                tier.internships(), tier.checkedAt(), tier.roles());
     }
 
     /** Hiring tier from real data only: open internships, then open roles, then a verified board, else just funded. */
@@ -133,7 +146,7 @@ class InsightsController {
         String status;
         if (internships > 0) status = "internships";
         else if (!roles.isEmpty()) status = "open_roles";
-        else if (boardSlug != null) status = "board_verified";
+        else if (checkedAt != null && Links.board(boardKind, boardSlug) != null) status = "board_verified";
         else status = "funded";
         var board = Links.board(boardKind, boardSlug);
         var shown = roles.stream().sorted(Comparator.comparing(role -> !role.internship())).limit(ROLES_PER_EVENT)
@@ -149,17 +162,18 @@ class InsightsController {
         var sources = jdbc.sql("""
                 SELECT id, name, kind, category, origin, enabled, company, company_url, endpoint_url, board_slug,
                     last_successful_window, last_state, last_error, last_attempt, last_window, next_run_at,
-                    active_listings, internship_listings, funding_mentions
+                    active_listings, internship_listings, funding_mentions, last_successful_at, last_attempt_at, completed_at
                 FROM catalogue.source_status
                 ORDER BY category, lower(name), id
                 """).query((rs, row) -> {
                     var category = rs.getString("category");
                     var kind = rs.getString("kind");
                     var enabled = rs.getBoolean("enabled");
-                    var lastSuccess = RecommendationController.instant(rs, "last_successful_window");
+                    var lastSuccess = RecommendationController.instant(rs, "last_successful_at");
+                    var successfulWindow = RecommendationController.instant(rs, "last_successful_window");
                     var state = rs.getString("last_state");
                     var attempt = (Integer) rs.getObject("last_attempt");
-                    var health = SourceHealth.classify(new SourceHealth.Status(category, enabled, lastSuccess, state,
+                    var health = SourceHealth.classify(new SourceHealth.Status(category, enabled, lastSuccess != null ? lastSuccess : successfulWindow, state,
                             attempt, RecommendationController.instant(rs, "next_run_at")), now);
                     // A funding feed's public site is the origin of its feed URL; boards link to the company site.
                     var website = Links.http(rs.getString("company_url"));
@@ -167,11 +181,13 @@ class InsightsController {
                     return new SourceStatus(rs.getObject("id", UUID.class), rs.getString("name"), kind, category,
                             rs.getString("origin"), enabled, rs.getString("company"), website,
                             Links.board(kind, rs.getString("board_slug")), health, lastSuccess, state,
-                            rs.getString("last_error"), RecommendationController.instant(rs, "last_window"),
-                            rs.getInt("active_listings"), rs.getInt("internship_listings"), rs.getInt("funding_mentions"));
+                            rs.getString("last_error"), RecommendationController.instant(rs, "last_attempt_at"),
+                            rs.getInt("active_listings"), rs.getInt("internship_listings"), rs.getInt("funding_mentions"), successfulWindow, RecommendationController.instant(rs, "completed_at"));
                 }).list();
         var connected = new HashMap<String, Integer>();
-        for (var source : sources) if (source.enabled()) connected.merge(source.kind(), 1, Integer::sum);
+        for (var source : sources) if (source.enabled() && (source.lastSuccessAt() != null || source.lastSuccessfulWindow() != null)) {
+            connected.merge("funding_feed".equals(source.kind()) ? Links.host(source.websiteUrl()) : source.kind(), 1, Integer::sum);
+        }
         var platforms = jdbc.sql("""
                 SELECT slug, name, category, website_url, integration, status, note, source_kind
                 FROM catalogue.platforms ORDER BY sort_order, slug
@@ -179,9 +195,12 @@ class InsightsController {
                     var kind = rs.getString("source_kind");
                     return new Platform(rs.getString("slug"), rs.getString("name"), rs.getString("category"),
                             Links.http(rs.getString("website_url")), rs.getString("integration"), rs.getString("status"),
-                            rs.getString("note"), kind, kind == null ? 0 : connected.getOrDefault(kind, 0));
+                            rs.getString("note"), kind, kind == null ? 0 : connected.getOrDefault("funding_feed".equals(kind)
+                                    ? Links.host(rs.getString("website_url")) : kind, 0));
                 }).list();
-        return new SourcesResponse(sources, platforms);
+        int uniqueOpenListings = jdbc.sql("SELECT count(*) FROM catalogue.listings l WHERE " + OPEN_LINKABLE_LISTING)
+                .query(Integer.class).single();
+        return new SourcesResponse(sources, platforms, uniqueOpenListings);
     }
 
     @GetMapping("/suggestions")
@@ -205,7 +224,7 @@ class InsightsController {
     private record EventRow(UUID id, String company, String round, String amountText, Long amountUsd,
                             String leadInvestors, List<String> sectors, Instant publishedAt, String headline,
                             String articleUrl, String boardKind, String boardSlug, Instant checkedAt, UUID companyId,
-                            String websiteUrl) {}
+                            String websiteUrl, String boardCheckStatus) {}
 
     record Funding(List<FundingEvent> events) {}
     record FundingEvent(UUID id, String company, String round, String amountText, Long amountUsd,
@@ -216,11 +235,11 @@ class InsightsController {
                   Instant checkedAt, List<Role> roles) {}
     record Role(UUID id, String title, String location, String url, boolean internship) {}
 
-    record SourcesResponse(List<SourceStatus> sources, List<Platform> platforms) {}
+    record SourcesResponse(List<SourceStatus> sources, List<Platform> platforms, int uniqueOpenListings) {}
     record SourceStatus(UUID id, String name, String kind, String category, String origin, boolean enabled,
                         String company, String websiteUrl, String boardUrl, String health, Instant lastSuccessAt,
                         String lastState, String lastError, Instant lastAttemptAt, int activeListings,
-                        int internshipListings, int fundingMentions) {}
+                        int internshipListings, int fundingMentions, Instant lastSuccessfulWindow, Instant completedAt) {}
     record Platform(String slug, String name, String category, String websiteUrl, String integration, String status,
                     String note, String sourceKind, int connectedSources) {}
 

@@ -37,13 +37,10 @@ export function SelectField({
       <select
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className={cn(
-          'h-9 w-full min-w-0 appearance-none truncate rounded-md border bg-surface pr-8 pl-3 text-sm transition-colors duration-150 outline-none hover:border-foreground/20 focus-visible:border-cobalt-hi focus-visible:ring-3 focus-visible:ring-cobalt-hi/30 focus-visible:outline-none',
-          value ? 'text-foreground' : 'text-muted-foreground',
-        )}
+        className="h-9 w-full min-w-0 scheme-light dark:scheme-dark appearance-none truncate rounded-md border bg-surface pr-8 pl-3 text-sm text-foreground transition-colors duration-150 outline-none hover:border-foreground/20 focus-visible:border-cobalt-hi focus-visible:ring-3 focus-visible:ring-cobalt-hi/30 focus-visible:outline-none"
       >
         {options.map((option) => (
-          <option key={option.value} value={option.value} className="bg-elevated text-foreground">
+          <option key={option.value} value={option.value} className="bg-popover text-popover-foreground">
             {option.label}
           </option>
         ))}
@@ -55,9 +52,9 @@ export function SelectField({
 
 export type SortOrder = 'best' | 'newest';
 
-export function SortControl({ value, onChange }: { value: SortOrder; onChange: (value: SortOrder) => void }) {
+export function SortControl({ value, personalized, onChange }: { value: SortOrder; personalized: boolean; onChange: (value: SortOrder) => void }) {
   const options: { value: SortOrder; label: string }[] = [
-    { value: 'best', label: 'Best match' },
+    { value: 'best', label: personalized ? 'Recommended order' : 'Feed order' },
     { value: 'newest', label: 'Newest' },
   ];
   return (

@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { CheckIcon, Loader2Icon } from 'lucide-react';
+import { Loader2Icon } from 'lucide-react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import type { Preferences, Profile } from '@/lib/api';
+import type { EmploymentPreference, Preferences, Profile } from '@/lib/api';
 import { addEntries, MAX_ENTRIES, MAX_ENTRY_LENGTH, TagInput } from './TagInput';
 
 export type Busy = 'save' | 'skip' | null;
@@ -19,8 +19,6 @@ type Props = {
   onSave: (preferences: Preferences) => void;
   onSkip?: () => void;
   onCancel?: () => void;
-  /** Shows a quiet "Saved" confirmation next to the submit button until the form changes. */
-  saved?: boolean;
   onDirty?: () => void;
 };
 
@@ -42,13 +40,14 @@ function validate(roles: string[], locations: string[], year: string): Problem |
   return null;
 }
 
-export function ProfileEditor({ profile, busy, error, onSave, onSkip, onCancel, saved, onDirty }: Props) {
+export function ProfileEditor({ profile, busy, error, onSave, onSkip, onCancel, onDirty }: Props) {
   const pending = profile.status === 'pending';
   const [roles, setRoles] = useState(profile.roles);
   const [roleDraft, setRoleDraft] = useState('');
   const [locations, setLocations] = useState(profile.locations);
   const [locationDraft, setLocationDraft] = useState('');
   const [remote, setRemote] = useState(profile.remote);
+  const [employmentPreference, setEmploymentPreference] = useState<EmploymentPreference>(profile.employmentPreference ?? 'any');
   const [year, setYear] = useState(profile.graduationYear?.toString() ?? '');
   const [problem, setProblem] = useState<Problem | null>(null);
   const disabled = busy !== null;
@@ -70,7 +69,7 @@ export function ProfileEditor({ profile, busy, error, onSave, onSkip, onCancel, 
     const found = validate(finalRoles, finalLocations, year);
     setProblem(found);
     if (found) return;
-    onSave({ roles: finalRoles, locations: finalLocations, remote, graduationYear: year.trim() === '' ? null : Number(year) });
+    onSave({ roles: finalRoles, locations: finalLocations, remote, employmentPreference, graduationYear: year.trim() === '' ? null : Number(year) });
   }
 
   return (
@@ -117,15 +116,34 @@ export function ProfileEditor({ profile, busy, error, onSave, onSkip, onCancel, 
           onIncludeRemote={() => edited(setRemote)(true)}
         />
         <p id="locations-help" className="text-xs text-muted-foreground">
-          Pick a suggestion or press Enter after each city or region. Up to 10. When set, Discover only shows listings in these places (plus remote ones if included below).
+          Pick a suggestion or press Enter after each city or region. Up to 10. Setting locations limits the feed to those places, plus remote listings that appear open to applicants in India if you include them below.
         </p>
       </div>
+      <fieldset disabled={disabled} className="grid gap-2">
+        <legend className="mb-2 text-sm font-medium">Listing type</legend>
+        <div className="flex flex-wrap gap-2">
+          {([['internships', 'Internships only'], ['any', 'All listing types']] as const).map(([value, label]) => (
+            <label key={value} className="flex cursor-pointer items-center gap-2 rounded-md border bg-surface px-3 py-2 text-sm">
+              <input
+                type="radio"
+                name="employment-preference"
+                value={value}
+                checked={employmentPreference === value}
+                onChange={() => edited(setEmploymentPreference)(value)}
+                className="accent-cobalt-hi"
+              />
+              {label}
+            </label>
+          ))}
+        </div>
+        <p className="text-xs text-muted-foreground">Discover uses this preference before any filters you apply there.</p>
+      </fieldset>
       <div className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-end">
         <Label className="flex cursor-pointer items-center gap-3 rounded-lg border bg-surface p-3 font-normal">
           <Checkbox checked={remote} onCheckedChange={(checked) => edited(setRemote)(checked === true)} disabled={disabled} />
           <span className="grid gap-0.5">
-            <span className="font-medium">Include remote internships</span>
-            <span className="text-xs text-muted-foreground">Show roles you can do from anywhere.</span>
+            <span className="font-medium">Include remote listings</span>
+            <span className="text-xs text-muted-foreground">Use remote listings that appear open to applicants in India when ranking and filtering by location. Check each posting for restrictions.</span>
           </span>
         </Label>
         <div className="grid gap-2">
@@ -149,11 +167,6 @@ export function ProfileEditor({ profile, busy, error, onSave, onSkip, onCancel, 
         </div>
       </div>
       <div className="flex flex-col-reverse gap-2 border-t pt-5 sm:flex-row sm:items-center sm:justify-end">
-        {saved && busy === null && !problem && !error && (
-          <p role="status" className="inline-flex items-center gap-1.5 text-sm text-success sm:mr-auto">
-            <CheckIcon className="size-4" aria-hidden /> Saved
-          </p>
-        )}
         {pending && onSkip && (
           <Button type="button" variant="ghost" size="lg" className="h-10 px-4" disabled={disabled} onClick={onSkip}>
             {busy === 'skip' && <Loader2Icon className="animate-spin" />}

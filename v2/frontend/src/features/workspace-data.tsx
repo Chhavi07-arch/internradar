@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { toast } from 'sonner';
 
@@ -65,6 +65,7 @@ type ToggleOptions = { announceRemoval?: boolean };
 type Workspace = {
   recommendations: LoadState<Recommendations>;
   retryRecommendations: () => void;
+  recommendationsStale: boolean;
   saves: LoadState<Saves>;
   retrySaves: () => void;
   pendingIds: ReadonlySet<string>;
@@ -91,6 +92,28 @@ export function WorkspaceProvider({ profile, children }: { profile: Profile; chi
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(() => new Set());
   const setRecommendations = recommendations.setState;
   const setSaves = saves.setState;
+  const reloadRecommendations = recommendations.refreshOnReturn;
+  const reloadSaves = saves.refreshOnReturn;
+  const refreshRecommendations = recommendations.refresh;
+  const previousProfile = useRef(profile);
+  useEffect(() => {
+    if (previousProfile.current !== profile) {
+      previousProfile.current = profile;
+      refreshRecommendations();
+    }
+  }, [profile, refreshRecommendations]);
+  useEffect(() => {
+    let lastReturn = Date.now();
+    const refresh = () => {
+      if (document.visibilityState !== 'visible' || pendingIds.size !== 0 || Date.now() - lastReturn < 30_000) return;
+      lastReturn = Date.now();
+      reloadRecommendations();
+      reloadSaves();
+      refreshDeadlines();
+    };
+    document.addEventListener('visibilitychange', refresh);
+    return () => document.removeEventListener('visibilitychange', refresh);
+  }, [pendingIds, reloadRecommendations, reloadSaves, refreshDeadlines]);
 
   const setPending = useCallback(
     (id: string, on: boolean) =>
@@ -144,6 +167,7 @@ export function WorkspaceProvider({ profile, children }: { profile: Profile; chi
     () => ({
       recommendations: recommendations.state,
       retryRecommendations: recommendations.retry,
+      recommendationsStale: recommendations.stale,
       saves: saves.state,
       retrySaves: saves.retry,
       pendingIds,
@@ -153,7 +177,7 @@ export function WorkspaceProvider({ profile, children }: { profile: Profile; chi
       retryDeadlines: deadlines.retry,
       deadlineCount: deadlines.state.status === 'ready' ? deadlines.state.data.upcomingCount : null,
     }),
-    [recommendations.state, recommendations.retry, saves.state, saves.retry, pendingIds, toggleSave, deadlines.state, deadlines.retry],
+    [recommendations.state, recommendations.retry, recommendations.stale, saves.state, saves.retry, pendingIds, toggleSave, deadlines.state, deadlines.retry],
   );
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;

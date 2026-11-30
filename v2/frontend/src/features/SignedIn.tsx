@@ -115,8 +115,8 @@ export default function SignedIn(props: Props) {
   return (
     <WorkspaceProvider profile={profile}>
       <Shell {...props} showNav>
-        {route === 'saved' ? (
-          <SavedPage />
+        {route === 'saved' || route === 'browse' ? (
+          <SavedPage key={route} browse={route === 'browse'} />
         ) : route === 'deadlines' || route === 'funding' || route === 'sources' ? (
           <Suspense fallback={<PageLoading />}>
             {route === 'deadlines' ? <DeadlinesPage /> : route === 'funding' ? <FundingPage /> : <SourcesPage />}

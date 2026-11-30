@@ -72,10 +72,10 @@ function HiringBlock({ event }: { event: FundingEvent }) {
     <div className={cn('grid gap-2.5 rounded-md border p-3.5', tier)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-[10px] font-medium tracking-[0.12em] text-subtle uppercase">Hiring</p>
-        {checked && <p className="text-xs text-muted-foreground">Checked {checked}</p>}
+        {checked && <p className="text-xs text-muted-foreground">Check recorded {checked}</p>}
       </div>
-      {hiring.status === 'funded' && (
-        <p className="text-sm text-muted-foreground">No verified careers board yet — worth monitoring.</p>
+      {(['funded', 'check_failed', 'no_board_found'] as const).some(status => status === hiring.status) && (
+        <p className="text-sm text-muted-foreground">{HIRING_LABELS[hiring.status]} · No confirmed hiring evidence.</p>
       )}
       {hiring.status === 'board_verified' && (
         <p className="text-sm text-foreground">Careers board verified, no matching open roles yet.</p>
@@ -226,7 +226,7 @@ export default function FundingPage() {
       <PageHeader
         eyebrow="Intelligence"
         title="Funding Radar"
-        description="Recently funded companies from funding news, each checked for a careers board and verified open roles. Funding is a signal, not proof of hiring."
+        description="Recent funding reports and careers evidence where available. Funding is a signal, not proof of hiring."
       />
 
       <MetricStrip
@@ -303,7 +303,7 @@ export default function FundingPage() {
                 className="w-full sm:w-56"
                 options={[
                   { value: '', label: 'Any hiring status' },
-                  ...(['internships', 'open_roles', 'board_verified', 'funded'] as const).map((value) => ({ value, label: HIRING_LABELS[value] })),
+                  ...(['internships', 'open_roles', 'board_verified', 'no_board_found', 'check_failed', 'funded'] as const).map((value) => ({ value, label: HIRING_LABELS[value] })),
                 ]}
               />
             </div>

@@ -230,15 +230,17 @@ class FundingFeedProcessor {
         }
 
         @Override
-        public Optional<Event> findEvent(String companyNorm, Instant publishedAt, Duration window) {
+        public List<Event> findEvents(String companyNorm, Instant publishedAt, Duration window) {
             return jdbc.sql("""
                     SELECT id, company, company_norm, round, amount_text, amount_usd::bigint AS amount_usd,
                         lead_investors, array_to_string(sectors, ',') AS sectors, is_tech, company_id,
                         headline, article_url, published_at
                     FROM catalogue.funding_events
                     WHERE company_norm = :norm AND published_at BETWEEN :from AND :to
+                      AND EXISTS (SELECT 1 FROM catalogue.funding_mentions m
+                          WHERE m.event_id = funding_events.id AND m.article_url = funding_events.article_url
+                            AND m.published_at IS NOT NULL)
                     ORDER BY abs(extract(epoch FROM published_at - CAST(:at AS timestamptz))), id
-                    LIMIT 1
                     FOR UPDATE
                     """).param("norm", companyNorm).param("from", utc(publishedAt.minus(window)))
                     .param("to", utc(publishedAt.plus(window))).param("at", utc(publishedAt))
@@ -252,7 +254,7 @@ class FundingFeedProcessor {
                                 row.getBoolean("is_tech"), row.getObject("company_id", UUID.class),
                                 row.getString("headline"), row.getString("article_url"),
                                 row.getObject("published_at", OffsetDateTime.class).toInstant());
-                    }).optional();
+                    }).list();
         }
 
         @Override

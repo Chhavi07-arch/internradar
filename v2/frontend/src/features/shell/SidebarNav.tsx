@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react';
-import { BookmarkIcon, CalendarClockIcon, CompassIcon, DatabaseIcon, TrendingUpIcon, UserRoundIcon } from 'lucide-react';
+import { BookmarkIcon, CalendarClockIcon, CompassIcon, SearchIcon, DatabaseIcon, TrendingUpIcon, UserRoundIcon } from 'lucide-react';
 
 import { BrandMark } from '@/components/BrandMark';
 import type { Session } from '@/lib/api';
@@ -81,8 +81,9 @@ export function SidebarNav({ session, savedCount, deadlineCount, showNav, signin
           <>
             <Group label="Discover">
               <li><NavLink item={{ route: 'discover', label: 'Discover', icon: CompassIcon }} active={route === 'discover'} onNavigate={onNavigate} /></li>
+              <li><NavLink item={{ route: 'browse', label: 'Browse all', icon: SearchIcon }} active={route === 'browse'} onNavigate={onNavigate} /></li>
             </Group>
-            <Group label="My internships">
+            <Group label="My workspace">
               <li>
                 <NavLink
                   item={{ route: 'saved', label: 'Saved', icon: BookmarkIcon, count: savedCount, countLabel: savedCount === 1 ? 'saved listing' : 'saved listings' }}

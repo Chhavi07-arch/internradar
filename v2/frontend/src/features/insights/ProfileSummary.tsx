@@ -48,7 +48,7 @@ export function ProfileSummary({ session, profile }: { session: Session; profile
         href={href('profile')}
         className="inline-flex w-fit items-center gap-1.5 rounded text-sm font-medium text-cobalt-text underline-offset-4 hover:underline"
       >
-        Edit profile <ArrowRightIcon className="size-3.5" aria-hidden />
+        View profile <ArrowRightIcon className="size-3.5" aria-hidden />
       </a>
     </div>
   );

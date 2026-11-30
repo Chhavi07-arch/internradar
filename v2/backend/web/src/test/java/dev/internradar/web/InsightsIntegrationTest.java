@@ -41,7 +41,7 @@ class InsightsIntegrationTest {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final Set<String> SOURCE_FIELDS = Set.of("id", "name", "kind", "category", "origin", "enabled",
             "company", "websiteUrl", "boardUrl", "health", "lastSuccessAt", "lastState", "lastError", "lastAttemptAt",
-            "activeListings", "internshipListings", "fundingMentions");
+            "activeListings", "internshipListings", "fundingMentions", "lastSuccessfulWindow", "completedAt");
     @Autowired MockMvc mvc;
 
     @DynamicPropertySource
@@ -145,7 +145,8 @@ class InsightsIntegrationTest {
                 var firstIds = ids(firstDeadlines);
                 assertThat(firstIds).contains(upcoming.toString(), expired.toString())
                         .doesNotContain(unknown.toString(), savedByOther.toString());
-                assertThat(firstDeadlines.path("unknownCount").asInt()).isGreaterThanOrEqualTo(2);
+                // The senior listing no longer matches this early-career profile.
+                assertThat(firstDeadlines.path("unknownCount").asInt()).isEqualTo(1);
                 assertThat(firstDeadlines.path("upcomingCount").asInt()).isGreaterThanOrEqualTo(1);
                 assertThat(firstDeadlines.path("expiredCount").asInt()).isGreaterThanOrEqualTo(1);
                 var items = firstDeadlines.path("items");
@@ -181,8 +182,8 @@ class InsightsIntegrationTest {
                 assertThat(insight.path("mentions").get(0).path("feed").asString()).isEqualTo("Entrackr");
                 var hiring = insight.path("hiring");
                 assertThat(hiring.path("status").asString()).isEqualTo("internships");
-                assertThat(hiring.path("openRoles").asInt()).isEqualTo(4); // the expired listing is not open
-                assertThat(hiring.path("internships").asInt()).isEqualTo(2);
+                assertThat(hiring.path("openRoles").asInt()).isEqualTo(1); // only the live, observed posting is evidence
+                assertThat(hiring.path("internships").asInt()).isEqualTo(1);
                 assertThat(hiring.path("roles").get(0).path("internship").asBoolean()).isTrue();
                 // The company's only board is disabled, so it is not a verified board; the website is used instead.
                 assertThat(hiring.path("boardKind").isNull()).isTrue();

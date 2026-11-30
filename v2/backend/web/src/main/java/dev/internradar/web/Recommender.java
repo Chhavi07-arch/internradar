@@ -47,12 +47,34 @@ final class Recommender {
     private static final Pattern TAG = Pattern.compile("<[^>]*>");
     private static final Pattern ENTITY = Pattern.compile("&#?[a-z0-9]+;", Pattern.CASE_INSENSITIVE);
     private static final Pattern NON_WORD = Pattern.compile("[^\\p{L}\\p{N}+#]+");
+    private static final Set<String> SENIORITY_WORDS = Set.of(
+            "senior", "staff", "principal", "lead", "manager", "director", "head", "vp", "chief");
+    private static final Set<String> NONTECHNICAL_WORDS = Set.of(
+            "marketing", "sale", "recruiting", "recruiter", "hr", "humanresources", "talentacquisition",
+            "finance", "accounting", "accountant", "accountmanager", "accountexecutive", "customersuccess",
+            "customerservice", "businessdevelopment", "partnership", "legal", "administrative");
+    private static final Set<String> EMPLOYMENT_WORDS = Set.of(
+            "intern", "internship", "trainee", "apprentice", "apprenticeship", "coop", "fulltime", "parttime",
+            "contract", "contractor", "temporary", "permanent", "freelance", "volunteer", "remote", "hybrid", "onsite",
+            "summer", "winter", "spring", "fall", "autumn", "graduate", "grad", "new", "entry", "level", "program");
     private static final String[][] COMPOUNDS = {
             {"\\bfront[\\s-]+end\\b", "frontend"},
             {"\\bback[\\s-]+end\\b", "backend"},
             {"\\bfull[\\s-]+stack\\b", "fullstack"},
             {"\\bdev[\\s-]+ops\\b", "devops"},
             {"\\bmachine learning\\b", "ml"},
+            {"\\bsr\\b", "senior"},
+            {"\\bfull[\\s-]+time\\b", "fulltime"},
+            {"\\bpart[\\s-]+time\\b", "parttime"},
+            {"\\bco[\\s-]+op\\b", "coop"},
+            {"\\bon[\\s-]+site\\b", "onsite"},
+            {"\\bhuman[\\s-]+resources\\b", "humanresources"},
+            {"\\btalent[\\s-]+acquisition\\b", "talentacquisition"},
+            {"\\bbusiness[\\s-]+development\\b", "businessdevelopment"},
+            {"\\baccount[\\s-]+managers?\\b", "accountmanager"},
+            {"\\baccount[\\s-]+executives?\\b", "accountexecutive"},
+            {"\\bcustomer[\\s-]+success\\b", "customersuccess"},
+            {"\\bcustomer[\\s-]+service\\b", "customerservice"},
     };
     private static final String[][] PLACE_ALIASES = {
             {"bangalore", "bengaluru"},
@@ -73,22 +95,29 @@ final class Recommender {
     private static final Map<String, List<String>> REGIONS = Map.of(
             "delhi ncr", NCR, "ncr", NCR, "ncr delhi", NCR, "national capital region", NCR, "india", INDIA);
     private static final Set<String> GENERIC_ROLE_WORDS = Arrays.stream(new String[] {
-            "engineer", "engineering", "developer", "development", "dev", "programmer", "intern", "internship",
-            "trainee", "apprentice", "junior", "jr", "senior", "sr", "associate", "graduate", "grad", "entry",
-            "level", "role", "position", "job", "and", "or", "of", "the", "a", "an", "for", "in", "at", "to", "with"})
+            "engineer", "engineering", "developer", "development", "dev", "programmer", "junior", "jr", "associate",
+            "role", "position", "job", "and", "or", "of", "the", "a", "an", "for", "in", "at", "to", "with"})
             .map(Recommender::stem).collect(Collectors.toUnmodifiableSet());
 
     private Recommender() {}
 
     record Listing(UUID id, String title, String company, String location, String url, String description,
-                   Instant postedAt, Instant firstSeenAt, boolean active, Instant closesAt) {
+                   Instant postedAt, Instant firstSeenAt, boolean active, Instant closesAt, boolean internshipHint, boolean remoteHint, java.time.LocalDate closesOn) {
+        Listing(UUID id, String title, String company, String location, String url, String description,
+                Instant postedAt, Instant firstSeenAt, boolean active, Instant closesAt) {
+            this(id, title, company, location, url, description, postedAt, firstSeenAt, active, closesAt, false, false, null);
+        }
         Listing(UUID id, String title, String company, String location, String url, String description,
                 Instant postedAt, Instant firstSeenAt, boolean active) {
             this(id, title, company, location, url, description, postedAt, firstSeenAt, active, null);
         }
     }
 
-    record Preferences(List<String> roles, List<String> locations, boolean remote) {}
+    record Preferences(List<String> roles, List<String> locations, boolean remote, boolean internshipsOnly) {
+        Preferences(List<String> roles, List<String> locations, boolean remote) {
+            this(roles, locations, remote, roles.stream().anyMatch(Recommender::isGenericInternshipRole));
+        }
+    }
 
     record Ranked(Listing listing, int score, List<String> reasons, boolean internship) {}
 
@@ -123,7 +152,10 @@ final class Recommender {
     private static java.util.stream.Stream<Assessment> assessedMatches(
             List<Listing> listings, Preferences preferences, Instant now) {
         var roles = targetRoles(preferences.roles());
-        return listings.stream().map(listing -> assess(listing, preferences, roles, now))
+        if (roles.isEmpty()) return java.util.stream.Stream.empty();
+        return listings.stream()
+                .filter(listing -> !preferences.internshipsOnly() || isInternship(listing))
+                .map(listing -> assess(listing, preferences, roles, now))
                 .filter(assessment -> assessment.roleScore() > 0)
                 .filter(assessment -> withinPreferredPlaces(assessment.ranked().listing(), preferences))
                 .sorted(Comparator.comparingInt((Assessment a) -> a.ranked().score()).reversed()
@@ -148,8 +180,12 @@ final class Recommender {
         return title != null && INTERNSHIP.matcher(title).find();
     }
 
+    static boolean isInternship(Listing listing) {
+        return listing.internshipHint() || isInternship(listing.title());
+    }
+
     private static Ranked unpersonalized(Listing listing, Instant now) {
-        boolean internship = isInternship(listing.title());
+        boolean internship = isInternship(listing);
         var reasons = new ArrayList<String>();
         if (internship) reasons.add("Internship");
         if (ageDays(listing, now) <= 30) reasons.add("Recently posted");
@@ -157,7 +193,13 @@ final class Recommender {
         return new Ranked(listing, score, List.copyOf(reasons), internship);
     }
 
-    private record TargetRole(String label, Set<String> words) {}
+    static boolean isGenericInternshipRole(String role) {
+        return isInternship(role) && tokens(role).stream().allMatch(word ->
+                EMPLOYMENT_WORDS.contains(word) || Set.of("a", "an", "for", "the").contains(word)
+                        || word.matches("20\\d{2}"));
+    }
+
+    private record TargetRole(String label, Set<String> words, Set<String> seniority) {}
 
     private static List<TargetRole> targetRoles(List<String> roles) {
         var targets = new ArrayList<TargetRole>();
@@ -166,22 +208,33 @@ final class Recommender {
             var words = tokens(role);
             var meaningful = new HashSet<>(words);
             meaningful.removeAll(GENERIC_ROLE_WORDS);
-            // A role such as "Engineer" has no specific word; fall back to its generic words.
-            targets.add(new TargetRole(role.strip(), meaningful.isEmpty() ? words : meaningful));
+            meaningful.removeAll(EMPLOYMENT_WORDS);
+            meaningful.removeAll(SENIORITY_WORDS);
+            meaningful.removeIf(word -> word.matches("\\d+"));
+            if (!meaningful.isEmpty()) targets.add(new TargetRole(role.strip(), meaningful,
+                    words.stream().filter(SENIORITY_WORDS::contains).collect(Collectors.toUnmodifiableSet())));
         }
         return targets;
     }
 
     private static Assessment assess(Listing listing, Preferences preferences, List<TargetRole> roles, Instant now) {
         var titleWords = tokens(listing.title());
+        boolean seniorTitle = titleWords.stream().anyMatch(SENIORITY_WORDS::contains);
+        boolean nontechnicalTitle = titleWords.stream().anyMatch(NONTECHNICAL_WORDS::contains);
         Set<String> descriptionWords = null;
         int bestIndex = -1;
         double best = 0;
         boolean bestInTitle = false;
         for (int i = 0; i < roles.size(); i++) {
-            var words = roles.get(i).words();
-            if (words.isEmpty()) continue;
+            var role = roles.get(i);
+            var words = role.words();
             double titleShare = share(words, titleWords);
+            // Extra evidence is needed for a senior or nontechnical title; its description cannot override it.
+            if ((!role.seniority().isEmpty() && !titleWords.containsAll(role.seniority()))
+                    || (seniorTitle && (titleShare < 1 || role.seniority().isEmpty()))
+                    || (nontechnicalTitle && (titleShare < 1 || words.stream().noneMatch(NONTECHNICAL_WORDS::contains)))) {
+                continue;
+            }
             double score;
             boolean inTitle = titleShare > 0;
             if (inTitle) {
@@ -203,7 +256,7 @@ final class Recommender {
         if (bestIndex >= 0) {
             reasons.add((bestInTitle ? "Matches " : "Mentions ") + roles.get(bestIndex).label());
         }
-        boolean internship = isInternship(listing.title());
+        boolean internship = isInternship(listing);
         if (internship) {
             total += INTERNSHIP_POINTS;
             reasons.add("Internship");
@@ -275,13 +328,22 @@ final class Recommender {
         return value != null && REMOTE.matcher(value).find();
     }
 
-    /** Remote and either open to India/APAC/global or not tied to any named region; title is used only without a location. */
     static boolean remoteFromIndia(Listing listing) {
+        return "india_compatible".equals(remoteRegion(listing));
+    }
+
+    static String remoteRegion(Listing listing) {
         var where = listing.location();
-        // Without a location, a remote title names no region restriction.
-        if (where == null || where.isBlank()) return mentionsRemote(listing.title());
-        if (!mentionsRemote(where)) return false;
-        return OPEN_REGIONS.matcher(where).find() || REMOTE_WORDS.matcher(where).replaceAll("").isBlank();
+        if (!listing.remoteHint() && !mentionsRemote(where)
+                && !((where == null || where.isBlank()) && mentionsRemote(listing.title()))) return "not_remote";
+        if (where == null || where.isBlank() || REMOTE_WORDS.matcher(where).replaceAll("").isBlank()) {
+            return "region_not_stated";
+        }
+        if (OPEN_REGIONS.matcher(where).find() || matchingLocation(where, List.of("India")) != null) {
+            return "india_compatible";
+        }
+        // A geographic label outside our India compatibility rules is not positive evidence.
+        return "restricted_elsewhere";
     }
 
     private static int freshness(Listing listing, Instant now) {

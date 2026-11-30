@@ -13,7 +13,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 class StudentAccounts {
     static final StudentController.Profile PENDING =
-            new StudentController.Profile("pending", List.of(), List.of(), false, null);
+            new StudentController.Profile("pending", List.of(), List.of(), false, null, StudentController.ANY_EMPLOYMENT);
     private final JdbcClient jdbc;
     private final JsonMapper json = JsonMapper.builder().build();
 

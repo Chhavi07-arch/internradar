@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { ShieldCheckIcon } from 'lucide-react';
+import { PencilIcon, ShieldCheckIcon } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { PageHeader } from '@/components/PageHeader';
+import { Button } from '@/components/ui/button';
 import type { Preferences, Profile, Session } from '@/lib/api';
 import { ProfileEditor } from '../ProfileEditor';
 import type { Busy } from '../ProfileEditor';
@@ -42,15 +43,14 @@ function ReadOnly({ label, value }: { label: string; value: string }) {
 
 export function ProfilePage({ session, profile, busy, error, onSave, onClearError }: Props) {
   const { retryRecommendations } = useWorkspace();
-  const [saved, setSaved] = useState(false);
+  const [editing, setEditing] = useState(false);
   const { done, total } = completeness(profile);
 
   async function save(preferences: Preferences) {
-    setSaved(false);
     if (await onSave(preferences)) {
-      setSaved(true);
+      setEditing(false);
       retryRecommendations();
-      toast.success('Profile saved. Recommendations refreshed.');
+      toast.success('Profile saved. Updating recommendations.');
     }
   }
 
@@ -93,24 +93,41 @@ export function ProfilePage({ session, profile, busy, error, onSave, onClearErro
         title="Preferences"
         description={
           <>
-            Target roles rank your feed. Preferred locations filter it to those places, plus remote listings when you include them.
-            Saving refreshes your recommendations.
+            These preferences shape the listings you see in Discover. Saving changes refreshes your recommendations.
           </>
         }
       >
-        <div className="rounded-lg border bg-card p-4 sm:p-6">
-          <ProfileEditor
-            profile={profile}
-            busy={busy}
-            error={error}
-            saved={saved}
-            onDirty={() => {
-              setSaved(false);
-              if (error) onClearError();
-            }}
-            onSave={(preferences) => void save(preferences)}
-          />
-        </div>
+        {editing ? (
+          <div className="rounded-lg border bg-card p-4 sm:p-6">
+            <ProfileEditor
+              profile={profile}
+              busy={busy}
+              error={error}
+              onDirty={() => { if (error) onClearError(); }}
+              onSave={(preferences) => void save(preferences)}
+              onCancel={() => {
+                onClearError();
+                setEditing(false);
+              }}
+            />
+          </div>
+        ) : (
+          <div className="grid gap-3">
+            <dl className="divide-y rounded-lg border bg-card">
+              <ReadOnly label="Target roles" value={profile.roles.join(', ') || 'Not set'} />
+              <ReadOnly label="Preferred locations" value={profile.locations.join(', ') || 'No location filter'} />
+              <ReadOnly label="Listing type" value={profile.employmentPreference === 'internships' ? 'Internships only' : 'All listing types'} />
+              <ReadOnly label="Remote preference" value={profile.remote ? 'Include remote listings that appear open to India' : 'No remote preference'} />
+              <ReadOnly label="Graduation year" value={profile.graduationYear?.toString() ?? 'Not set'} />
+            </dl>
+            <Button variant="outline" className="justify-self-end" disabled={busy !== null} onClick={() => {
+              onClearError();
+              setEditing(true);
+            }}>
+              <PencilIcon data-icon="inline-start" aria-hidden /> Edit preferences
+            </Button>
+          </div>
+        )}
       </Section>
     </div>
   );

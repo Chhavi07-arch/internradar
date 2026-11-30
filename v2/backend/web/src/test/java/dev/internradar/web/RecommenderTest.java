@@ -73,7 +73,7 @@ class RecommenderTest {
     @Test
     void preferredLocationsAreAHardFilterWithRemoteOnlyWhenRequested() {
         var bengaluru = listing("Backend Intern", "Bengaluru, India", 1);
-        var remote = listing("Backend Intern", "Remote", 1);
+        var remote = listing("Backend Intern", "Remote - India", 1);
         var unknown = listing("Backend Intern", null, 1);
         var pune = listing("Backend Intern", "Pune", 1);
         var all = List.of(bengaluru, remote, unknown, pune);
@@ -89,13 +89,13 @@ class RecommenderTest {
 
     @Test
     void remoteCountsOnlyWhenOpenToIndiaOrUnrestricted() {
-        assertThat(Recommender.remoteFromIndia(listing("Backend Intern", "Remote", 0))).isTrue();
+        assertThat(Recommender.remoteFromIndia(listing("Backend Intern", "Remote", 0))).isFalse();
         assertThat(Recommender.remoteFromIndia(listing("Backend Intern", "Remote - India", 0))).isTrue();
         assertThat(Recommender.remoteFromIndia(listing("Backend Intern", "Remote (APAC)", 0))).isTrue();
         assertThat(Recommender.remoteFromIndia(listing("Backend Intern", "US-Remote", 0))).isFalse();
         assertThat(Recommender.remoteFromIndia(listing("Backend Intern", "Remote-Friendly, United States", 0))).isFalse();
         assertThat(Recommender.remoteFromIndia(listing("Remote Backend Intern", "San Francisco, CA", 0))).isFalse();
-        assertThat(Recommender.remoteFromIndia(listing("Remote Backend Intern", null, 0))).isTrue();
+        assertThat(Recommender.remoteFromIndia(listing("Remote Backend Intern", null, 0))).isFalse();
         assertThat(Recommender.remoteFromIndia(listing("Backend Intern", "Bengaluru", 0))).isFalse();
     }
 
@@ -154,6 +154,51 @@ class RecommenderTest {
     }
 
     @Test
+    void employmentOnlyAndGenericRoleChipsDoNotMatchUnrelatedInternships() {
+        var marketing = listing("Marketing Internship", null, 0);
+        var research = listing("AI Researcher Intern", null, 1);
+        var researchJob = listing("AI Researcher", null, 1);
+        var listings = List.of(marketing, research, researchJob);
+        var interests = List.of("AI Researcher", "Internship", "Full-Time", "Engineer");
+        assertThat(Recommender.personalized(listings, prefs(interests), NOW)).extracting(Recommender.Ranked::listing)
+                .containsExactly(research);
+        assertThat(Recommender.matches(listings, prefs(List.of("Summer Internships", "Apprenticeships", "Engineer")), NOW))
+                .isEmpty();
+        assertThat(Recommender.personalized(listings, prefs(List.of("Marketing Internship")), NOW))
+                .extracting(Recommender.Ranked::listing).containsExactly(marketing);
+    }
+
+    @Test
+    void seniorAndNontechnicalTitlesRequireExplicitTitleEvidence() {
+        var senior = listing("Sr. Data Platform Engineer", null, 0);
+        var unrelatedSenior = listing("Staff Software Engineer", null, 0, "Work on data platform systems");
+        var marketing = listing("Data-Driven Marketing Internship", null, 0, "Build AI research tools");
+        var recruiter = listing("Software Engineering Recruiter", null, 0, "Hiring software engineers and AI researchers");
+        var relevant = listing("Data Platform Intern", null, 0);
+        var listings = List.of(senior, unrelatedSenior, marketing, recruiter, relevant);
+        assertThat(Recommender.personalized(listings, prefs(List.of("Data", "Software Engineer", "AI Researcher")), NOW))
+                .extracting(Recommender.Ranked::listing).containsExactly(relevant);
+        assertThat(Recommender.matches(listings, prefs(List.of("Senior Data Platform Engineer", "Marketing", "Recruiter")), NOW))
+                .extracting(Recommender.Ranked::listing).containsExactlyInAnyOrder(senior, marketing, recruiter);
+    }
+
+    @Test
+    void employmentPreferenceFiltersPersonalizedMatchesButNotSavedScoring() {
+        var job = listing("Backend Engineer", null, 0, "Mentor our interns");
+        var intern = listing("Backend Engineering Intern", null, 0);
+        var listings = List.of(job, intern);
+        var internships = new Recommender.Preferences(List.of("Backend"), List.of(), false, true);
+        var any = new Recommender.Preferences(List.of("Backend", "Internship"), List.of(), false, false);
+        assertThat(Recommender.personalized(listings, internships, NOW)).extracting(Recommender.Ranked::listing)
+                .containsExactly(intern);
+        assertThat(Recommender.matches(listings, internships, NOW)).extracting(Recommender.Ranked::listing)
+                .containsExactly(intern);
+        assertThat(Recommender.personalized(listings, any, NOW)).extracting(Recommender.Ranked::listing)
+                .containsExactly(intern, job);
+        assertThat(Recommender.score(job, internships, NOW).reasons()).contains("Matches Backend");
+    }
+
+    @Test
     void multipleRolesAreInterleavedSoOneRoleCannotCrowdOutAnother() {
         var listings = new java.util.ArrayList<Recommender.Listing>();
         for (int i = 0; i < 60; i++) listings.add(listing("Backend Engineering Intern " + i, null, 0));
@@ -186,8 +231,12 @@ class RecommenderTest {
     }
 
     private static Recommender.Listing listing(String title, String location, int daysAgo) {
+        return listing(title, location, daysAgo, null);
+    }
+
+    private static Recommender.Listing listing(String title, String location, int daysAgo, String description) {
         var posted = NOW.minus(Duration.ofDays(daysAgo));
         return new Recommender.Listing(UUID.randomUUID(), title, "Acme", location,
-                "https://example.test/" + UUID.randomUUID(), null, posted, posted, true);
+                "https://example.test/" + UUID.randomUUID(), description, posted, posted, true);
     }
 }

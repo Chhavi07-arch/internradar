@@ -48,7 +48,9 @@ export const HIRING_LABELS: Record<HiringStatus, string> = {
   internships: 'Internships verified',
   open_roles: 'Open roles verified',
   board_verified: 'Careers board verified',
-  funded: 'Funding only',
+  funded: 'Not verified',
+  check_failed: 'Check incomplete',
+  no_board_found: 'No board found',
 };
 
 /** Short tier label for compact places like the Discover rail. */
@@ -56,7 +58,7 @@ export function hiringSummary(hiring: FundingEvent['hiring']) {
   if (hiring.status === 'internships') return `${hiring.internships} ${hiring.internships === 1 ? 'internship' : 'internships'} verified`;
   if (hiring.status === 'open_roles') return `${hiring.openRoles} open ${hiring.openRoles === 1 ? 'role' : 'roles'} verified`;
   if (hiring.status === 'board_verified') return 'Careers board verified';
-  return 'No verified careers board yet';
+  return HIRING_LABELS[hiring.status];
 }
 
 export function newestFirst(events: FundingEvent[]) {

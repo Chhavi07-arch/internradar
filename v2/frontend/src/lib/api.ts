@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 export type Session = {
   authenticated: boolean;
@@ -7,10 +7,13 @@ export type Session = {
   email?: string | null;
 };
 
+export type EmploymentPreference = 'internships' | 'any';
+
 export type Preferences = {
   roles: string[];
   locations: string[];
   remote: boolean;
+  employmentPreference?: EmploymentPreference;
   graduationYear: number | null;
 };
 
@@ -32,8 +35,10 @@ export type Item = {
   active: boolean;
   /** Application deadline when the source publishes one; most ATS boards don't. */
   closesAt: string | null;
+  closesOn?: string | null;
   /** Source kinds the listing was found on, e.g. ["greenhouse", "ashby"]. */
   sources: string[];
+  remoteRegion?: 'india_compatible' | 'restricted_elsewhere' | 'region_not_stated' | 'not_remote';
 };
 
 export type Recommendations = { personalized: boolean; catalogueSize: number; items: Item[] };
@@ -43,7 +48,7 @@ export type DeadlineGroup = 'today' | 'within_3' | 'within_7' | 'within_14' | 'l
 export type DeadlineItem = Item & { group: DeadlineGroup; daysRemaining: number };
 export type Deadlines = { upcomingCount: number; unknownCount: number; expiredCount: number; items: DeadlineItem[] };
 
-export type HiringStatus = 'funded' | 'board_verified' | 'open_roles' | 'internships';
+export type HiringStatus = 'funded' | 'check_failed' | 'no_board_found' | 'board_verified' | 'open_roles' | 'internships';
 export type FundingEvent = {
   id: string;
   company: string;
@@ -84,6 +89,8 @@ export type SourceStatus = {
   lastState: string | null;
   lastError: string | null;
   lastAttemptAt: string | null;
+  lastSuccessfulWindow?: string | null;
+  completedAt?: string | null;
   activeListings: number;
   internshipListings: number;
   fundingMentions: number;
@@ -100,7 +107,7 @@ export type Platform = {
   sourceKind: string | null;
   connectedSources: number;
 };
-export type Sources = { sources: SourceStatus[]; platforms: Platform[] };
+export type Sources = { sources: SourceStatus[]; platforms: Platform[]; uniqueOpenListings?: number };
 
 export type Suggestion = { value: string; origin: 'curated' | 'catalogue'; count: number | null };
 export type Suggestions = { suggestions: Suggestion[] };
@@ -136,7 +143,7 @@ export function profileFailure(error: unknown, saving: boolean) {
   if (!(error instanceof RequestError)) return `${action} Check that the local app is running, then try again.`;
   if (error.status === 401) return `${action} Your session has ended. Reload and sign in again.`;
   if (error.status === 403) return `${action} The server rejected the request. Reload the page and try again (403).`;
-  if (error.status === 400) return `${action} Check your roles, locations, and graduation year.`;
+  if (error.status === 400) return `${action} Check your roles, locations, listing type, and graduation year.`;
   return `${action} The server returned ${error.status}. Please try again.`;
 }
 
@@ -151,24 +158,41 @@ export function requestFailure(action: string, error: unknown, notFound?: string
 
 export function useResource<T>(path: string) {
   const [state, setState] = useState<LoadState<T>>({ status: 'loading' });
-  const [attempt, setAttempt] = useState(0);
+  const [stale, setStale] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  const lastRefresh = useRef(0);
 
-  useEffect(() => {
+  const load = useCallback((quiet: boolean, throttle = false) => {
+    if (throttle && (request.current || Date.now() - lastRefresh.current < 30_000)) return;
+    request.current?.abort();
     const controller = new AbortController();
+    request.current = controller;
+    lastRefresh.current = Date.now();
+    setStale(false);
+    if (!quiet) setState({ status: 'loading' });
     getJson<T>(path, controller.signal).then(
       (data) => {
         if (!controller.signal.aborted) setState({ status: 'ready', data });
       },
       (error: unknown) => {
-        if (!controller.signal.aborted) setState({ status: 'error', error });
+        if (controller.signal.aborted) return;
+        if (quiet && !(error instanceof RequestError && [401, 403].includes(error.status))) {
+          setStale(true);
+          setState((current) => current.status === 'ready' ? current : { status: 'error', error });
+        } else setState({ status: 'error', error });
       },
-    );
-    return () => controller.abort();
-  }, [path, attempt]);
+    ).finally(() => {
+      if (request.current === controller) request.current = null;
+    });
+  }, [path]);
 
-  const retry = useCallback(() => {
-    setState({ status: 'loading' });
-    setAttempt((value) => value + 1);
-  }, []);
-  return { state, retry, setState };
+  useEffect(() => {
+    load(false);
+    return () => request.current?.abort();
+  }, [load]);
+
+  const retry = useCallback(() => load(false), [load]);
+  const refresh = useCallback(() => load(true), [load]);
+  const refreshOnReturn = useCallback(() => load(true, true), [load]);
+  return { state, retry, refresh, refreshOnReturn, stale, setState };
 }

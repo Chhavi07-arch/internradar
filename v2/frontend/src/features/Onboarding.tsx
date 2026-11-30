@@ -25,8 +25,7 @@ export function Onboarding({ session, profile, busy, error, onSave, onSkip }: Pr
           {name ? `Welcome, ${name}.` : 'Welcome.'} What are you looking for?
         </h1>
         <p className="max-w-xl text-[15px] text-pretty text-muted-foreground">
-          Tell InternRadar the roles you want and where you’d like to work. Listings are ranked against your roles and filtered to
-          your locations. Only target roles are required, and you can change everything later.
+          Tell InternRadar the roles you want and where you’d like to work. Discover uses your target roles, preferred locations and listing type. Only target roles are required, and you can change your preferences later.
         </p>
       </header>
       <div className="rounded-lg border bg-card p-4 sm:p-6">

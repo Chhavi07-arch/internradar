@@ -96,7 +96,7 @@ function SourceRow({ source }: { source: SourceStatus }) {
                 <span aria-hidden className="text-subtle">·</span>
               </>
             )}
-            <span>{lastSuccess ? `Last success ${lastSuccess}` : 'No successful run yet'}</span>
+            <span>{lastSuccess ? `Last success ${lastSuccess}` : source.lastSuccessfulWindow ? 'Previous success time unavailable' : 'No successful run yet'}</span>
             {lastAttempt && lastAttempt !== lastSuccess && (
               <>
                 <span aria-hidden className="text-subtle">·</span>
@@ -158,9 +158,12 @@ function PlatformRow({ platform }: { platform: Platform }) {
         </div>
         {platform.integration && <p className="text-xs text-muted-foreground">Integration: {platform.integration}</p>}
         {platform.note && <p className="text-sm text-pretty text-muted-foreground">{platform.note}</p>}
+        {platform.status !== 'active' && isSafeUrl(platform.websiteUrl) && (
+          <a href={platform.websiteUrl} target="_blank" rel="noopener noreferrer" className="w-fit text-sm text-cobalt-text underline-offset-4 hover:underline">Open provider site for manual search</a>
+        )}
       </div>
       <p className="text-sm text-muted-foreground tabular-nums sm:text-right">
-        <span className="font-medium text-foreground">{platform.connectedSources}</span> connected
+        <span className="font-medium text-foreground">{platform.connectedSources}</span> with a successful fetch
       </p>
     </article>
   );
@@ -227,10 +230,10 @@ export default function SourcesPage() {
 
       <MetricStrip
         metrics={[
-          { label: 'Active sources', value: data ? summary.active : null, hint: data ? `of ${plural(sources.length, 'source')}` : 'Enabled', loading },
-          { label: 'Healthy', value: data ? summary.healthy : null, hint: 'Last run succeeded', accent: true, loading },
+          { label: 'Enabled sources', value: data ? summary.active : null, hint: data ? `of ${plural(sources.length, 'source')}` : 'Enabled', loading },
+          { label: 'Healthy', value: data ? summary.healthy : null, hint: 'Fetch health, not job freshness', accent: true, loading },
           { label: 'Failing', value: data ? summary.failing : null, hint: 'Need attention', loading },
-          { label: 'Listings discovered', value: data ? summary.listings : null, hint: 'Active across boards', loading },
+          { label: 'Active board sightings', value: data ? summary.listings : null, hint: data?.uniqueOpenListings == null ? 'Sum across boards; not unique jobs' : `${data.uniqueOpenListings.toLocaleString()} unique open linkable jobs`, loading },
         ]}
       />
 
@@ -276,7 +279,7 @@ export default function SourcesPage() {
           </div>
 
           <section aria-labelledby="connected-heading" className="grid gap-4">
-            <SectionHeading id="connected-heading" title="Connected sources">
+            <SectionHeading id="connected-heading" title="Configured sources">
               {filtering || tab !== 'all' ? `Showing ${visibleSources.length} of ${sources.length}` : plural(sources.length, 'source')}
             </SectionHeading>
             {sources.length === 0 ? (
@@ -288,7 +291,7 @@ export default function SourcesPage() {
                 Try another category, health status or search.
               </EmptyState>
             ) : (
-              <ul aria-label="Connected sources" className="divide-y overflow-hidden rounded-lg border bg-card">
+              <ul aria-label="Configured sources" className="divide-y overflow-hidden rounded-lg border bg-card">
                 {visibleSources.map((source) => (
                   <li key={source.id}>
                     <SourceRow source={source} />

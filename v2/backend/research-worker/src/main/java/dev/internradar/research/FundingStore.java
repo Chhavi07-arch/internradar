@@ -3,7 +3,6 @@ package dev.internradar.research;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
 /** Persistence used by {@link FundingRecorder}; the JDBC implementation runs inside the claim's transaction. */
@@ -14,8 +13,8 @@ interface FundingStore {
 
     boolean mentionExists(String articleUrl);
 
-    /** The event for this company closest to {@code publishedAt}, within {@code window} either side. */
-    Optional<Event> findEvent(String companyNorm, Instant publishedAt, Duration window);
+    /** Candidate events for this company, within {@code window} either side. */
+    List<Event> findEvents(String companyNorm, Instant publishedAt, Duration window);
 
     UUID insertEvent(Event event);
 
