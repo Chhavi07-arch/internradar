@@ -8,6 +8,7 @@ import type { Item } from '@/lib/api';
 import { displayReasons, hasDeadlinePassed, isRemote, isSafeUrl, monogram, relativeTime, sourceLabels } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { MatchIndicator } from './MatchIndicator';
+import { ResumeTailor } from './ResumeTailor';
 
 function Tag({ children, tone = 'neutral' }: { children: React.ReactNode; tone?: 'neutral' | 'cobalt' | 'outline' | 'closed' }) {
   return (
@@ -69,8 +70,9 @@ type Observation = { kind: string; board: string | null; sourceId: string; url: 
 
 type PostingSections = Record<'overview' | 'responsibilities' | 'requiredQualifications' | 'preferredQualifications' | 'eligibility', string[]>;
 
-function PostingDetails({ id }: { id: string }) {
-  const { state, retry } = useResource<PostingSections>(`/api/listings/${encodeURIComponent(id)}/details`);
+function PostingDetails({ item }: { item: Item }) {
+  const { state, retry } = useResource<PostingSections>(`/api/listings/${encodeURIComponent(item.id)}/details`);
+  const [tailoring, setTailoring] = useState(false);
   if (state.status === 'loading') return <p role="status">Loading job details…</p>;
   if (state.status === 'error') return <p>Could not load job details. <button type="button" onClick={retry} className="underline">Retry</button></p>;
   const sections = [
@@ -87,6 +89,8 @@ function PostingDetails({ id }: { id: string }) {
             : <p>Not captured. Check the original posting.</p>}
         </section>
       ))}
+      <Button type="button" variant="outline" aria-expanded={tailoring} onClick={() => setTailoring(!tailoring)}>Tailor résumé</Button>
+      {tailoring && <ResumeTailor item={item} requirements={[...state.data.requiredQualifications, ...state.data.eligibility]} />}
     </div>
   );
 }
@@ -95,7 +99,7 @@ function ListingEvidence({ item }: { item: Item }) {
   const { state, retry } = useResource<Observation[]>(`/api/listings/${encodeURIComponent(item.id)}/evidence`);
   return (
     <div className="grid gap-2 border-t pt-3 text-xs text-muted-foreground">
-      <PostingDetails id={item.id} />
+      <PostingDetails item={item} />
       <h4 className="font-semibold text-foreground">Compensation and sources</h4>
       {state.status === 'ready' && !state.data.some(entry => entry.compensation?.length) && <p>Compensation not listed in captured sources.</p>}
       {item.reasons.length > 0 && <p>Ranking signals: {item.reasons.join(' · ')}</p>}
