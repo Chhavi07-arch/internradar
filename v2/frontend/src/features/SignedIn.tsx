@@ -1,10 +1,10 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { ErrorState, LoadingSkeleton } from '@/components/states';
 import { Skeleton } from '@/components/ui/skeleton';
 import { mutate, profileFailure, requestFailure, useResource } from '@/lib/api';
 import type { Preferences, Profile, Session } from '@/lib/api';
-import { navigate, ROUTE_TITLES, useRoute } from '@/lib/router';
+import { navigate, resumeHref, ROUTE_TITLES, useRoute } from '@/lib/router';
 import { DiscoverPage } from './discover/DiscoverPage';
 import { Onboarding } from './Onboarding';
 import { ProfilePage } from './profile/ProfilePage';
@@ -16,6 +16,7 @@ import { useOptionalWorkspace, WorkspaceProvider } from './workspace-data';
 // Intelligence and deadline pages load on first visit to keep the signed-in chunk small.
 const DeadlinesPage = lazy(() => import('./deadlines/DeadlinesPage'));
 const FundingPage = lazy(() => import('./funding/FundingPage'));
+const StudioPage = lazy(() => import('./resume/StudioPage'));
 const SourcesPage = lazy(() => import('./sources/SourcesPage'));
 
 function PageLoading() {
@@ -57,9 +58,25 @@ export default function SignedIn(props: Props) {
   const [busy, setBusy] = useState<Busy>(null);
   const [profileError, setProfileError] = useState('');
 
+  const positions = useRef<Partial<Record<typeof route, { top: number; focus?: HTMLElement }>>>({});
+  useLayoutEffect(() => {
+    const remember = (event: Event) => {
+      const target = event.target;
+      if (target instanceof HTMLElement && target.closest('a[href^="#/resume?"]')) {
+        positions.current[route] = { top: window.scrollY, focus: target.closest('a') ?? undefined };
+      }
+    };
+    document.addEventListener('click', remember, true);
+    const previous = positions.current[route];
+    if (previous) {
+      previous.focus?.focus({ preventScroll: true });
+      window.scrollTo({ top: previous.top, behavior: 'instant' });
+    } else window.scrollTo({ top: 0, behavior: 'instant' });
+    return () => document.removeEventListener('click', remember, true);
+  }, [route]);
+
   useEffect(() => {
     document.title = `${ROUTE_TITLES[route]} · InternRadar`;
-    window.scrollTo({ top: 0 });
   }, [route]);
 
   async function updateProfile(preferences?: Preferences) {
@@ -115,13 +132,18 @@ export default function SignedIn(props: Props) {
   return (
     <WorkspaceProvider profile={profile}>
       <Shell {...props} showNav>
-        {route === 'saved' || route === 'browse' ? (
-          <SavedPage key={route} browse={route === 'browse'} />
+        <div hidden={route !== 'discover'}><DiscoverPage session={session} profile={profile} /></div>
+        <div hidden={route !== 'browse'}>{(route === 'browse' || positions.current.browse) && <SavedPage browse />}</div>
+        <div hidden={route !== 'saved'}>{(route === 'saved' || positions.current.saved) && <SavedPage />}</div>
+        {route === 'resume' ? (
+          <Suspense fallback={<PageLoading />}><StudioPage /></Suspense>
         ) : route === 'deadlines' || route === 'funding' || route === 'sources' ? (
           <Suspense fallback={<PageLoading />}>
             {route === 'deadlines' ? <DeadlinesPage /> : route === 'funding' ? <FundingPage /> : <SourcesPage />}
           </Suspense>
         ) : route === 'profile' ? (
+          <>
+          {new URLSearchParams(window.location.hash.split('?')[1]).get('returnJob') && <a className="mx-4 mt-4 inline-block text-cobalt-text underline" href={resumeHref(new URLSearchParams(window.location.hash.split('?')[1]).get('returnJob')!)}>Return to the selected job in Studio</a>}
           <ProfilePage
             session={session}
             profile={profile}
@@ -130,9 +152,8 @@ export default function SignedIn(props: Props) {
             onSave={updateProfile}
             onClearError={() => setProfileError('')}
           />
-        ) : (
-          <DiscoverPage session={session} profile={profile} />
-        )}
+          </>
+        ) : null}
       </Shell>
     </WorkspaceProvider>
   );

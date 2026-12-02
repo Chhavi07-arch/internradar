@@ -4,6 +4,7 @@ import { BookmarkCheckIcon, BookmarkIcon, ArrowUpRightIcon, InfoIcon, MapPinIcon
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { JobDetails } from './JobDetails';
+import { resumeHref } from '@/lib/router';
 import { Sheet } from '@/components/ui/sheet';
 import type { Item } from '@/lib/api';
 import { displayReasons, hasDeadlinePassed, isRemote, isSafeUrl, monogram, relativeTime, sourceLabels } from '@/lib/format';
@@ -67,10 +68,8 @@ type Props = {
 };
 
 export function OpportunityCard({ item, saving, onToggleSave, variant = 'discover', showRelevance = false, preferredLocations }: Props) {
-  const [details, setDetails] = useState<'details' | 'tailor' | null>(null);
+  const [details, setDetails] = useState(false);
   const titleButton = useRef<HTMLButtonElement>(null);
-  const tailorButton = useRef<HTMLButtonElement>(null);
-  const [returnToTailor, setReturnToTailor] = useState(false);
   const posted = relativeTime(item.postedAt);
   const seen = posted ? null : relativeTime(item.firstSeenAt);
   const closed = !item.active || hasDeadlinePassed(item);
@@ -98,8 +97,8 @@ export function OpportunityCard({ item, saving, onToggleSave, variant = 'discove
         <div className="flex items-start justify-between gap-4">
           <div className="grid min-w-0 gap-1">
             <h3 id={titleId} className="text-[15px] leading-snug font-semibold text-pretty break-words text-foreground">
-              <button type="button" className="text-left hover:underline" ref={titleButton} aria-haspopup="dialog" aria-expanded={details !== null}
-                onClick={() => { setReturnToTailor(false); setDetails('details'); }}>{item.title}</button>
+              <button type="button" className="text-left hover:underline" ref={titleButton} aria-haspopup="dialog" aria-expanded={details}
+                onClick={() => setDetails(true)}>{item.title}</button>
             </h3>
             <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-muted-foreground">
               <span className="font-medium break-words text-foreground/85">{item.company}</span>
@@ -148,8 +147,7 @@ export function OpportunityCard({ item, saving, onToggleSave, variant = 'discove
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <EligibilityNote />
           <div className="flex flex-wrap items-center gap-2">
-            <Button ref={tailorButton} variant="ghost" size="sm" aria-haspopup="dialog"
-              onClick={() => { setReturnToTailor(true); setDetails('tailor'); }}>Tailor résumé</Button>
+            <a className={buttonVariants({ variant: 'ghost', size: 'sm' })} href={resumeHref(item.id)}>Tailor résumé</a>
             <Button
               variant="ghost"
               size="sm"
@@ -176,9 +174,9 @@ export function OpportunityCard({ item, saving, onToggleSave, variant = 'discove
             )}
           </div>
         </div>
-        <Sheet side="right" open={details !== null} onOpenChange={(open) => { if (!open) setDetails(null); }}
-          finalFocus={returnToTailor ? tailorButton : titleButton} title={item.title}>
-          {details && <JobDetails item={item} remote={remote} startTailoring={details === 'tailor'} />}
+        <Sheet side="right" open={details} onOpenChange={setDetails}
+          finalFocus={titleButton} title={item.title}>
+          {details && <JobDetails item={item} remote={remote} onTailor={() => setDetails(false)} />}
         </Sheet>
       </div>
     </article>

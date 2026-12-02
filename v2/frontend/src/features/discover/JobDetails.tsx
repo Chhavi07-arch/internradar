@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { mutate, requestFailure, useResource } from '@/lib/api';
 import type { Item } from '@/lib/api';
 import { deadlineDate, isSafeUrl, sourceLabel } from '@/lib/format';
-import { ResumeTailor } from './ResumeTailor';
+import { resumeHref } from '@/lib/router';
 
 const sections = [
   ['overview', 'Overview'], ['responsibilities', 'Responsibilities'],
@@ -14,12 +14,11 @@ type Context = Record<typeof sections[number][0], string[]>;
 type Details = Context & { contextAvailability: 'captured_not_displayed' | 'not_observed'; active: boolean };
 type Observation = { kind: string; board: string | null; sourceId: string; url: string | null; lastObservedAt: string; observedActive: boolean; compensation: string[] };
 
-export function JobDetails({ item, remote, startTailoring }: { item: Item; remote: string | null; startTailoring: boolean }) {
+export function JobDetails({ item, remote, onTailor }: { item: Item; remote: string | null; onTailor: () => void }) {
   const endpoint = `/api/listings/${encodeURIComponent(item.id)}`;
   const details = useResource<Details>(`${endpoint}/details`);
   const evidence = useResource<Observation[]>(`${endpoint}/evidence`);
   const context = useResource<Context>(`${endpoint}/context`);
-  const [tailoring, setTailoring] = useState(startTailoring);
   const [pasting, setPasting] = useState(false);
   const [text, setText] = useState('');
   const [draft, setDraft] = useState<Context | null>(null);
@@ -62,7 +61,7 @@ export function JobDetails({ item, remote, startTailoring }: { item: Item; remot
         <p className="text-sm text-muted-foreground">{[item.company, item.location, remote].filter(Boolean).join(' · ')}</p>
         <p className="text-sm text-muted-foreground">{published?.active === false || !item.active ? 'Closed in the catalogue · ' : ''}{deadlineDate(item.closesOn ?? item.closesAt) ?? 'No deadline captured'}</p>
         <div className="flex flex-wrap items-center gap-3">
-          <Button type="button" aria-expanded={tailoring} onClick={() => setTailoring(!tailoring)}>Tailor résumé</Button>
+          <a className="rounded-md bg-cobalt px-3 py-2 text-sm font-medium text-white" href={resumeHref(item.id)} onClick={onTailor}>Tailor résumé</a>
           {isSafeUrl(item.url) && <a className="text-sm text-cobalt-text underline" href={item.url} target="_blank" rel="noopener noreferrer">Open original posting</a>}
         </div>
       </header>
@@ -97,7 +96,6 @@ export function JobDetails({ item, remote, startTailoring }: { item: Item; remot
             {error && <p role="alert" className="text-destructive">{error}</p>}
           </div>}
         </section>
-        {tailoring && <ResumeTailor key={JSON.stringify(saved?.requiredQualifications ?? []) + JSON.stringify(saved?.eligibility ?? [])} item={item} requirements={saved ? [...saved.requiredQualifications, ...saved.eligibility] : [...(published?.requiredQualifications ?? []), ...(published?.eligibility ?? [])]} />}
         <section className="grid gap-2 border-t pt-4" aria-label="Compensation and sources">
           <h3 className="font-semibold">Compensation and sources</h3>
           {evidence.state.status === 'loading' && <p role="status">Loading source observations…</p>}

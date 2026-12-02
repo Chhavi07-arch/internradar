@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from 'react';
 
 /** Hash routes keep the Spring server serving only "/" while back/forward still work. */
-export type Route = 'discover' | 'browse' | 'saved' | 'deadlines' | 'funding' | 'sources' | 'profile';
+export type Route = 'discover' | 'browse' | 'saved' | 'deadlines' | 'funding' | 'sources' | 'profile' | 'resume';
 
-const ROUTES: readonly Route[] = ['discover', 'browse', 'saved', 'deadlines', 'funding', 'sources', 'profile'];
+const ROUTES: readonly Route[] = ['discover', 'browse', 'saved', 'deadlines', 'funding', 'sources', 'profile', 'resume'];
 
 export const ROUTE_TITLES: Record<Route, string> = {
   discover: 'Discover',
@@ -13,6 +13,7 @@ export const ROUTE_TITLES: Record<Route, string> = {
   funding: 'Funding Radar',
   sources: 'Sources',
   profile: 'Profile',
+  resume: 'Résumé Studio',
 };
 
 function parse(hash: string): Route {
@@ -35,4 +36,18 @@ export function href(route: Route) {
 
 export function navigate(route: Route) {
   if (parse(window.location.hash) !== route || !window.location.hash) window.location.hash = href(route);
+}
+
+/** Only an opaque catalogue identifier belongs in navigation. */
+export function resumeHref(listingId: string) {
+  return `${href('resume')}?${new URLSearchParams({ job: listingId })}`;
+}
+
+function selectedJob() {
+  if (parse(window.location.hash) !== 'resume') return '';
+  return new URLSearchParams(window.location.hash.split('?')[1]).get('job') ?? '';
+}
+
+export function useResumeJob() {
+  return useSyncExternalStore(subscribe, selectedJob, () => '');
 }
