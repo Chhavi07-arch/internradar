@@ -10,6 +10,7 @@ import type { Busy } from '../ProfileEditor';
 import { useWorkspace } from '../workspace-data';
 import { InitialsAvatar } from '../shell/AccountMenu';
 import { completeness } from '../insights/ProfileSummary';
+import { ResumeImportReview } from './ResumeImportReview';
 
 type Props = {
   session: Session;
@@ -128,6 +129,10 @@ export function ProfilePage({ session, profile, busy, error, onSave, onClearErro
             </Button>
           </div>
         )}
+      </Section>
+
+      <Section id="resume-heading" title="Résumé & portfolio" description="Import a résumé or enter facts and links by hand. You decide what to save.">
+        <ResumeImportReview />
       </Section>
     </div>
   );
